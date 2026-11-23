@@ -7,6 +7,13 @@ const routeAtom = atom({ plugin: 'model-router', key: 'route' } as const, null)
 const ON: Toggle = { isOn: true, reason: null }
 const toggleAtom = atom({ plugin: 'model-router', key: 'toggle' } as const, ON)
 
+const NAME = 'model-router'
+const SETTINGS = 'model-router-settings'
+const ROUTED_MODELS = ['haiku', 'sonnet', 'opus', 'fable'] as const
+const EFFORT_CYCLE = ['keep', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+const PROBABILITY_CYCLE = [0.3, 0.4, 0.5, 0.6, 0.7] as const
+const TIMEOUT_CYCLE = [1000, 2500, 5000] as const
+
 /** Decision models read a bounded window of the state; the head carries the request. */
 const MAX_STATE_CHARS = 1500
 
@@ -73,13 +80,28 @@ const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 type Level = (typeof LEVELS)[number]
 
 /**
+ * The /config field holding an alias's effort: `opus` → `effortOpus`.
+ */
+export function effortKey(alias: string): string {
+  return `effort${alias.charAt(0).toUpperCase()}${alias.slice(1).toLowerCase()}`
+}
+
+/**
  * The effort set for a routed alias in /config (`effortOpus` and so on), or
  * undefined to leave the session's effort as it is.
  */
 export function effortFor(options: PluginOptions, alias: string): Level | undefined {
-  const key = `effort${alias.charAt(0).toUpperCase()}${alias.slice(1).toLowerCase()}`
-  const value = options[key]
+  const value = options[effortKey(alias)]
   return typeof value === 'string' && (LEVELS as readonly string[]).includes(value) ? (value as Level) : undefined
+}
+
+/**
+ * The value after `current` in `cycle`, wrapping; the first when `current`
+ * is not in it.
+ */
+export function nextIn<T>(cycle: readonly T[], current: unknown): T {
+  const at = cycle.indexOf(current as T)
+  return cycle[(at + 1) % cycle.length] as T
 }
 
 export function modeLabel(isConfigured: boolean, toggle: Toggle, phase: Phase, route: Route | null): string {
@@ -109,7 +131,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'model-router',
       description: 'Model router: show its state, or turn routing on or off for this session',
-      argumentHint: '[on | off | status]',
+      argumentHint: '[on | off | status] (no argument opens settings)',
     })
     if ((await read($, phaseAtom)) === 'armed' && (await hasConversation($))) await update($, phaseAtom, () => 'skipped')
     return result
@@ -133,14 +155,108 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'model-router' }, async ($, e) => {
     const arg = e.args.trim().toLowerCase()
+    if (arg === '') {
+      await $.ui.open({ id: SETTINGS, title: 'Model router', focus: true, closeOnEscape: true, rows: 24 })
+      return {}
+    }
     if (arg === 'on') await update($, toggleAtom, () => ON)
     if (arg === 'off') await update($, toggleAtom, () => ({ isOn: false, reason: 'turned off' }))
-    if (arg !== '' && arg !== 'on' && arg !== 'off' && arg !== 'status') return { text: 'usage: /model-router [on | off | status]' }
+    if (arg !== 'on' && arg !== 'off' && arg !== 'status') return { text: 'usage: /model-router [on | off | status]' }
     const model = await $.session.model()
     const route = await read($, routeAtom)
     const label = modeLabel(isConfigured(options), await read($, toggleAtom), await read($, phaseAtom), route)
     const decision = route ? ` · ${decisionLine(route, model)}` : ''
     return { text: `${label} · session model ${model}${decision}` }
+  })
+
+  // The settings live in the /model-router window, so keep its rows out of
+  // the crowded /config list; a hidden row still takes $.config.set.
+  on('config.describe', async ($, e, next) => {
+    const row = await next(e)
+    return e.key.startsWith(`${NAME}.`) ? { ...row, isHidden: true } : row
+  })
+
+  on('ui.render', { component: 'Pane', requestId: SETTINGS }, async ($, e) => {
+    const { Box, Button, Input, Text } = $.ui.resolve(e)
+    const toggle = await read($, toggleAtom)
+    const route = await read($, routeAtom)
+    const model = await $.session.model()
+    const label = modeLabel(isConfigured(options), toggle, await read($, phaseAtom), route)
+    const probability = numberOption(options, 'minProbability', 0.4)
+    const timeoutMs = numberOption(options, 'timeoutMs', 2500)
+    const pad = (text: string) => text.padEnd(8)
+
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Box flexDirection="column">
+          <Text bold>{`${label} · session model ${model}`}</Text>
+          {route ? <Text dimColor>{decisionLine(route, model)}</Text> : null}
+        </Box>
+        <Button
+          key="routing"
+          hotkey="r"
+          plain
+          autoFocus
+          label={`Routing: ${toggle.isOn ? 'on' : `off${toggle.reason ? ` (${toggle.reason})` : ''}`}`}
+          onPress={() => update($, toggleAtom, current => (current.isOn ? { isOn: false, reason: 'turned off' } : ON))}
+        />
+        <Box flexDirection="column">
+          <Text dimColor>Effort when routed to (press to cycle keep, low … max)</Text>
+          {ROUTED_MODELS.map((alias, i) => (
+            <Button
+              key={`effort-${alias}`}
+              hotkey={String(i + 1)}
+              plain
+              label={`${pad(alias)}${effortFor(options, alias) ?? 'keep'}`}
+              onPress={() => setOption($, effortKey(alias), nextIn(EFFORT_CYCLE, options[effortKey(alias)] ?? 'keep'))}
+            />
+          ))}
+        </Box>
+        <Box flexDirection="column">
+          <Button
+            key="probability"
+            hotkey="p"
+            plain
+            label={`Minimum probability: ${probability}`}
+            onPress={() => setOption($, 'minProbability', nextIn(PROBABILITY_CYCLE, probability))}
+          />
+          <Button
+            key="timeout"
+            hotkey="t"
+            plain
+            label={`Timeout: ${timeoutMs} ms`}
+            onPress={() => setOption($, 'timeoutMs', nextIn(TIMEOUT_CYCLE, timeoutMs))}
+          />
+        </Box>
+        <Box flexDirection="column">
+          <Input
+            key="endpoint"
+            label="Endpoint"
+            placeholder="https://…/v1/systemone (empty turns routing off)"
+            value={endpointOf(options)}
+            submitLabel="save"
+            onSubmit={value => setOption($, 'endpoint', value.trim())}
+          />
+          <Input
+            key="choices"
+            label="Choices"
+            rows={3}
+            value={typeof options.choices === 'string' ? options.choices : ''}
+            submitLabel="save"
+            onSubmit={value => setOption($, 'choices', value.trim())}
+          />
+          <Input
+            key="instructions"
+            label="Question"
+            rows={2}
+            value={typeof options.instructions === 'string' ? options.instructions : ''}
+            submitLabel="save"
+            onSubmit={value => setOption($, 'instructions', value.trim())}
+          />
+        </Box>
+        <Button key="done" hotkey="d" plain role="dismiss" label="Done (or Esc)" onPress={() => $.ui.close({ id: SETTINGS })} />
+      </Box>
+    )
   })
 
   // Choosing a model yourself turns routing off for the session. The router's
@@ -185,6 +301,15 @@ export const register: Register = (on, options) => {
 async function hasConversation($: Engine): Promise<boolean> {
   const messages = await $.session.messages({ last: 50 })
   return !('deny' in messages) && messages.some(message => message.role === 'assistant')
+}
+
+/**
+ * Writes one of this plugin's /config rows, as if changed there; the engine
+ * reloads the module with the new options and the window redraws.
+ */
+async function setOption($: Engine, field: string, value: string | number) {
+  const written = await $.config.set({ key: `${NAME}.${field}`, value })
+  if ('deny' in written && typeof written.deny === 'string') $.ui.toast(`model-router: ${written.deny}`)
 }
 
 async function turnOff($: Engine, reason: string) {

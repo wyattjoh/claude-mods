@@ -140,7 +140,7 @@ Picks the session's model from its first prompt. The prompt goes to a decision e
 
 - Only the first prompt you type in a session is routed (again after `/clear`). Slash commands, prompts with images, and resumed sessions are left alone.
 - The prompt is held while the endpoint answers (about 100–300 ms), the model is switched, and the prompt is then sent as typed. A dim notice says the prompt is being routed.
-- The effort follows the pick: each model has an effort row in `/config` (`Model router: effort for Opus` and so on).
+- The effort follows the pick: each model has its own effort, set in the `/model-router` window.
 - **Your saved default model doesn't change.** `/model` saves the model it switches to as your default, so the router puts `~/.claude/settings.json` back the way it was right after the switch. If anything else in that file changed in the meantime, it leaves the file alone and says so. Claude Code's own "saved as your default" line still appears; the router's notice after it is the accurate one.
 - If the endpoint times out, errors, or picks below the probability threshold, the session keeps its current model and the prompt is sent unchanged.
 - The footer's mode labels show the router's state in the same `[Auto]` shape as the Pi jev-router: `[Auto] armed`, `[Auto] routing…`, `[Auto] sonnet · p=0.71`, `[Auto] kept — <reason>`, `[Auto] skipped` (a resumed session) or `[Auto] off` (no endpoint). A dim transcript line records each decision, such as `[Auto] claude-sonnet-5-5 — p=0.71 · 142 ms · default model unchanged`, and `/model-router` repeats it.
@@ -152,7 +152,9 @@ Picks the session's model from its first prompt. The prompt goes to a decision e
 /plugin install model-router --marketplace wyattjoh/claude-mods
 ```
 
-Routing is off until you set an endpoint (in `/config`, or `claude plugin install model-router@claude-mods --config endpoint=<url>`).
+Routing is off until you set an endpoint: run `/model-router` and type it into the Endpoint field, or `claude plugin install model-router@claude-mods --config endpoint=<url>`.
+
+`/model-router` with no argument opens a settings window: `r` toggles routing for the session, `1`–`4` cycle the effort per model, `p` and `t` cycle the threshold and timeout, and the Endpoint, Choices and Question fields save on Enter. Esc closes it. The same values are stored as the plugin's `/config` rows, which the mod hides from the `/config` list to keep it readable.
 
 Settings:
 

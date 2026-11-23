@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { decisionLine, effortFor, decisionRequest, isSameModel, modeLabel, onlySessionKeysDiffer, parseChoices, readPick } from './register'
+import { decisionLine, effortFor, nextIn, decisionRequest, isSameModel, modeLabel, onlySessionKeysDiffer, parseChoices, readPick } from './register'
 
 const OPTIONS = {
   endpoint: 'https://decider.example/v1/systemone',
@@ -288,6 +288,41 @@ test('choosing in the model picker turns routing off', { options: OPTIONS }, asy
   await $.classic.PostModelSwitch({ source: 'picker', from_model: 'claude-opus-5-5', to_model: 'claude-haiku-5-5', requested_model: 'haiku', context_tokens: 0 } as never)
 
   expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
+})
+
+test('cycles wrap and start over from unknown values', () => {
+  expect(nextIn(['keep', 'low', 'high'], 'high')).toBe('keep')
+  expect(nextIn([1000, 2500, 5000], 2500)).toBe(5000)
+  expect(nextIn([0.3, 0.4], 0.45)).toBe(0.3)
+})
+
+test('the settings window writes the /config rows it shows', { options: OPTIONS }, async ($, on) => {
+  world(on, { choice: 'sonnet', p: 0.7 })
+  const written: [string, unknown][] = []
+  on('config.set', (_, e) => {
+    written.push([e.key, e.value])
+    return { value: e.value }
+  })
+  const pane = {
+    plugin: 'model-router',
+    component: 'Pane',
+    requestId: 'model-router-settings',
+    surface: 'terminal',
+    props: { title: 'Model router', isFocused: true, bodyColumns: 80, placement: 'inline', scroll: { offset: 0, bodyRows: 24, contentRows: 24 } },
+  } as never
+
+  const ui = await $.ui.mount(pane)
+  expect((await ui.find({ type: 'Button', key: 'effort-opus' }))?.text).toBe('opus    medium')
+  await ui.press({ key: 'effort-opus' })
+  await ui.press({ key: 'timeout' })
+  await ui.input({ key: 'endpoint', text: ' https://other.example/v1/systemone ' })
+  await ui.unmount()
+
+  expect(written).toEqual([
+    ['model-router.effortOpus', 'high'],
+    ['model-router.timeoutMs', 5000],
+    ['model-router.endpoint', 'https://other.example/v1/systemone'],
+  ])
 })
 
 test('with no endpoint the prompt passes untouched', { options: { ...OPTIONS, endpoint: '' } }, async ($, on) => {
