@@ -122,6 +122,7 @@ function world(on: On, pick: { choice: string; p: number } | 'hang', config: Con
     '/home/u/.claude/settings.json': SETTINGS,
     [CONFIG_PATH]: typeof config === 'string' ? config : JSON.stringify(config),
   }
+  const versions: Record<string, number> = {}
   const sent = { prompts: [] as string[], commands: [] as string[], writes: [] as string[] }
   let model = 'claude-opus-5-5'
   let turns = 0
@@ -133,8 +134,14 @@ function world(on: On, pick: { choice: string; p: number } | 'hang', config: Con
   on('session.turns', () => ({ value: turns }))
   on('session.messages', () => ({ value: answered ? [{ role: 'user', text: 'x', toolUses: [] }, { role: 'assistant', text: 'y', toolUses: [] }] : [] }) as never)
   on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }) as never)
+  on('fs.stat', (_, e) => {
+    const text = files[e.path]
+    if (text === undefined) throw new Error('ENOENT')
+    return { value: { kind: 'file', size: text.length, mtimeMs: versions[e.path] ?? 0, isLink: false } } as never
+  })
   on('fs.write', (_, e) => {
     files[e.path] = e.text
+    versions[e.path] = (versions[e.path] ?? 0) + 1
     sent.writes.push(e.path)
     return { value: undefined } as never
   })
@@ -166,7 +173,12 @@ function world(on: On, pick: { choice: string; p: number } | 'hang', config: Con
     sent.prompts.push(e.text)
     return { text: e.text }
   })
-  return { clock, files, sent, model: () => model, draft: () => draft, setDraft: (t: string) => { draft = t }, setTurns: (n: number) => { turns = n }, setAnswered: (b: boolean) => { answered = b } }
+  /** Saves the file as an editor would: new text, a new modification time. */
+  const save = (path: string, text: string) => {
+    files[path] = text
+    versions[path] = (versions[path] ?? 0) + 1
+  }
+  return { save, clock, files, sent, model: () => model, draft: () => draft, setDraft: (t: string) => { draft = t }, setTurns: (n: number) => { turns = n }, setAnswered: (b: boolean) => { answered = b } }
 }
 
 /** Starts the session, which reads the config file. */
@@ -399,6 +411,31 @@ test('unknown arguments print the usage', { options: OPTIONS }, async ($, on) =>
     const result = await $.command.run({ command: 'model-router', args, ...person } as never)
     expect((result as { text: string }).text).toBe('usage: /model-router session [on|off] | global [on|off] | reload | status')
   }
+})
+
+test('a saved edit to the config file is picked up without a reload', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, { choice: 'sonnet', p: 0.7 }, { ...CONFIG, endpoint: '' })
+  const logged: string[] = []
+  on('ui.log', (_, e) => {
+    logged.push(e.text)
+    return { value: undefined } as never
+  })
+  await start($)
+  expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
+
+  w.save(CONFIG_PATH, JSON.stringify(CONFIG))
+  await w.clock.advance(2000)
+
+  expect(logged).toContain(`reloaded ${CONFIG_PATH}`)
+  expect(await $.prompt.submit(typed('hello'))).toEqual({ drop: 'model-router: picking a model for this session…' })
+})
+
+test('a file missing mid-save is waited out, not re-created', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
+  await start($)
+  delete w.files[CONFIG_PATH]
+  await w.clock.advance(2000)
+  expect(w.files[CONFIG_PATH]).toBeUndefined()
 })
 
 test('with no endpoint the prompt passes untouched', { options: OPTIONS }, async ($, on) => {

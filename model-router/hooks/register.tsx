@@ -13,6 +13,9 @@ const MAX_STATE_CHARS = 1500
 
 const USAGE = 'session [on|off] | global [on|off] | reload | status'
 
+/** How often the config file is checked for changes. */
+const WATCH_MS = 2000
+
 export type Choices = Record<string, string>
 
 /**
@@ -183,6 +186,7 @@ export const register: Register = (on, options) => {
       argumentHint: USAGE,
     })
     await loadConfig($, options)
+    await watchConfig($, options)
     if ((await read($, phaseAtom)) === 'armed' && (await hasConversation($))) await update($, phaseAtom, () => 'skipped')
     return result
   })
@@ -325,6 +329,40 @@ async function legacyOptions($: Engine): Promise<PluginOptions> {
   }
 }
 
+let watcher: { cancel(): void } | undefined
+let seen: string | undefined
+
+/**
+ * Re-reads the config file when it changes: no file watch reaches a mod, so
+ * its size and modification time are checked every WATCH_MS.
+ */
+async function watchConfig($: Engine, options: PluginOptions) {
+  watcher?.cancel()
+  seen = await fileVersion($, await configPath($))
+  watcher = $.clock.every(WATCH_MS, () => {
+    void reloadIfChanged($, options).catch(() => {})
+  })
+}
+
+async function reloadIfChanged($: Engine, options: PluginOptions) {
+  const path = await configPath($)
+  const version = await fileVersion($, path)
+  // A missing file is mid-save (editors replace it) or deleted: wait, never re-seed.
+  if (version === undefined || version === seen) return
+  seen = version
+  const state = await loadConfig($, options)
+  $.ui.log(state.error ? `config error in ${path}: ${state.error}` : `reloaded ${path}`)
+}
+
+async function fileVersion($: Engine, path: string): Promise<string | undefined> {
+  try {
+    const stat = await $.fs.stat(path)
+    return stat.kind === 'file' ? `${stat.mtimeMs}:${stat.size}` : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function currentLabel($: Engine, options: PluginOptions): Promise<string> {
   const state = await read($, configAtom)
   if (state?.error) return '[Auto] off — config error'
@@ -423,7 +461,7 @@ async function switchForSession($: Engine, model: string | undefined, effort: Le
   const after = await readText($, path)
   if (after === null || after === original) return
   if (!onlySessionKeysDiffer(original, after)) {
-    $.ui.log('model-router: settings.json changed beyond the model and effort while switching; left it as is')
+    $.ui.log('settings.json changed beyond the model and effort while switching; left it as is')
     return
   }
   await $.fs.write(path, original)

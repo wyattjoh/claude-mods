@@ -168,7 +168,7 @@ Type `model router` in `/config` to filter to these rows. A change applies at on
 
 ### Config file
 
-The endpoint, the question and the models to choose between live in `~/.config/claude-mods/model-router.json` (`$XDG_CONFIG_HOME` when set). The first session writes it from the defaults. It's read when a session starts; after editing it, run `/model-router reload`.
+The endpoint, the question and the models to choose between live in `~/.config/claude-mods/model-router.json` (`$XDG_CONFIG_HOME` when set). The first session writes it from the defaults. It's watched while a session runs: a saved edit is picked up within about two seconds, with a dim `reloaded` line in the transcript. `/model-router reload` re-reads it at once.
 
 ```json
 {
