@@ -3,6 +3,7 @@ import type { EngineInterface as Engine, PluginOptions, Register } from 'claude-
 import type { Phase, Route, Toggle } from '../types'
 
 const phaseAtom = atom({ plugin: 'model-router', key: 'phase' } as const, 'armed')
+const focusAtom = atom({ plugin: 'model-router', key: 'focus' } as const, null)
 const routeAtom = atom({ plugin: 'model-router', key: 'route' } as const, null)
 const ON: Toggle = { isOn: true, reason: null }
 const toggleAtom = atom({ plugin: 'model-router', key: 'toggle' } as const, ON)
@@ -171,6 +172,7 @@ export const register: Register = (on, options) => {
     const { Box, Button, Input, Text } = $.ui.resolve(e)
     const toggle = await read($, toggleAtom)
     const route = await read($, routeAtom)
+    const focused = await read($, focusAtom)
     const model = await $.session.model()
     const label = modeLabel(isConfigured(options), toggle, await read($, phaseAtom), route)
 
@@ -184,7 +186,8 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column">
           {settingsRows(options, toggle).map((row, i) => (
             <Button key={row.key} plain autoFocus={i === 0 ? true : undefined} onPress={() => stepSetting($, options, row.key, 1)}>
-              {row.label.padEnd(22)}
+              <Text color="suggestion">{row.key === focused ? '❯ ' : '  '}</Text>
+              <Text color={row.key === focused ? 'suggestion' : undefined}>{row.label.padEnd(22)}</Text>
               <Text color={row.color}>{row.value}</Text>
             </Button>
           ))}
@@ -224,6 +227,13 @@ export const register: Register = (on, options) => {
         <Text dimColor>Esc to close</Text>
       </Box>
     )
+  })
+
+  // The ring's position, so the focused row can draw its ❯.
+  on('ui.focus', { requestId: SETTINGS }, async ($, e, next) => {
+    const result = await next(e)
+    if (!result?.deny) await update($, focusAtom, () => e.element ?? null)
+    return result
   })
 
   // Choosing a model yourself turns routing off for the session. The router's

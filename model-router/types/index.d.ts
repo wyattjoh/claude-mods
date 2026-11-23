@@ -33,6 +33,8 @@ declare module 'claude-code' {
       phase: Phase
       route: Route | null
       toggle: Toggle
+      /** The settings window's focused row key, for its ❯ cursor. */
+      focus: string | null
     }
   }
 }
