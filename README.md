@@ -140,6 +140,7 @@ Picks the session's model from its first prompt. The prompt goes to a decision e
 
 - Only the first prompt you type in a session is routed (again after `/clear`). Slash commands, prompts with images, and resumed sessions are left alone.
 - The prompt is held while the endpoint answers (about 100–300 ms), the model is switched, and the prompt is then sent as typed. A dim notice says the prompt is being routed.
+- The effort follows the pick: each model has an effort row in `/config` (`Model router: effort for Opus` and so on).
 - **Your saved default model doesn't change.** `/model` saves the model it switches to as your default, so the router puts `~/.claude/settings.json` back the way it was right after the switch. If anything else in that file changed in the meantime, it leaves the file alone and says so. Claude Code's own "saved as your default" line still appears; the router's notice after it is the accurate one.
 - If the endpoint times out, errors, or picks below the probability threshold, the session keeps its current model and the prompt is sent unchanged.
 - The footer's mode labels show the router's state in the same `[Auto]` shape as the Pi jev-router: `[Auto] armed`, `[Auto] routing…`, `[Auto] sonnet · p=0.71`, `[Auto] kept — <reason>`, `[Auto] skipped` (a resumed session) or `[Auto] off` (no endpoint). A dim transcript line records each decision, such as `[Auto] claude-sonnet-5-5 — p=0.71 · 142 ms · default model unchanged`, and `/model-router` repeats it.
@@ -162,3 +163,4 @@ Settings:
 | `instructions` | "Which Claude model should handle this coding-assistant request? …" | The question asked about the prompt |
 | `minProbability` | `0.4` | The pick's minimum probability; below it the current model stays |
 | `timeoutMs` | `2500` | How long to wait for the endpoint |
+| `effortHaiku`, `effortSonnet`, `effortOpus`, `effortFable` | `high`, `high`, `medium`, `high` | The effort set with `/effort` when routing to that model (also when it's already the session's model); `keep` leaves the effort alone. Like the model, your saved default effort is put back afterwards |

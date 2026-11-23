@@ -69,13 +69,26 @@ export function isSameModel(alias: string, sessionModel: string): boolean {
 /**
  * The footer label, in the Pi router's `[Auto] model — reason` shape.
  */
+const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+type Level = (typeof LEVELS)[number]
+
+/**
+ * The effort set for a routed alias in /config (`effortOpus` and so on), or
+ * undefined to leave the session's effort as it is.
+ */
+export function effortFor(options: PluginOptions, alias: string): Level | undefined {
+  const key = `effort${alias.charAt(0).toUpperCase()}${alias.slice(1).toLowerCase()}`
+  const value = options[key]
+  return typeof value === 'string' && (LEVELS as readonly string[]).includes(value) ? (value as Level) : undefined
+}
+
 export function modeLabel(isConfigured: boolean, toggle: Toggle, phase: Phase, route: Route | null): string {
   if (!isConfigured) return '[Auto] off'
   if (!toggle.isOn) return toggle.reason ? `[Auto] off — ${toggle.reason}` : '[Auto] off'
   if (phase === 'armed') return '[Auto] armed'
   if (phase === 'routing') return '[Auto] routing…'
   if (phase === 'skipped') return '[Auto] skipped'
-  if (route?.pick) return `[Auto] ${route.pick} · ${route.reason}`
+  if (route?.pick) return `[Auto] ${route.pick}${route.effort ? ` · ${route.effort}` : ''} · ${route.reason}`
   return `[Auto] kept — ${route?.reason ?? 'no decision'}`
 }
 
@@ -85,8 +98,9 @@ export function modeLabel(isConfigured: boolean, toggle: Toggle, phase: Phase, r
  */
 export function decisionLine(route: Route, model: string): string {
   const latency = route.latencyMs === undefined ? '' : ` · ${Math.round(route.latencyMs)} ms`
-  const head = route.pick ? `[Auto] ${model}` : `[Auto] kept ${model}`
-  return `${head} — ${route.reason}${latency}${route.pick ? ' · default model unchanged' : ''}`
+  const effort = route.effort ? ` · ${route.effort}` : ''
+  const head = route.pick ? `[Auto] ${model}${effort}` : `[Auto] kept ${model}`
+  return `${head} — ${route.reason}${latency}${route.pick ? ' · defaults unchanged' : ''}`
 }
 
 export const register: Register = (on, options) => {
@@ -194,8 +208,12 @@ async function routeThenSubmit($: Engine, options: PluginOptions, text: string) 
   const startedAt = await $.clock.now()
   try {
     const decided = await decide($, options, text)
-    const route = { ...decided, latencyMs: (await $.clock.now()) - startedAt }
-    if (route.pick !== null && !isSameModel(route.pick, await $.session.model())) await switchForSession($, route.pick)
+    const effort = decided.pick === null ? undefined : effortFor(options, decided.pick)
+    const route = { ...decided, ...(effort ? { effort } : {}), latencyMs: (await $.clock.now()) - startedAt }
+    if (route.pick !== null) {
+      const model = isSameModel(route.pick, await $.session.model()) ? undefined : route.pick
+      await switchForSession($, model, effort)
+    }
     await update($, routeAtom, () => route)
     $.ui.log(decisionLine(route, await $.session.model()))
   } catch (error) {
@@ -239,19 +257,22 @@ async function decide($: Engine, options: PluginOptions, text: string): Promise<
 }
 
 /**
- * Switches the live model with /model, which also saves it as the default,
- * then writes the user settings file back as it was so the default stays.
- * Writes nothing back when anything besides `model` changed meanwhile.
+ * Switches the live model with /model and the effort with /effort, which both
+ * also save what they set as defaults, then writes the user settings file
+ * back as it was so the defaults stay. Writes nothing back when anything
+ * besides `model` and `effortLevel` changed meanwhile.
  */
-async function switchForSession($: Engine, alias: string) {
+async function switchForSession($: Engine, model: string | undefined, effort: Level | undefined) {
+  if (model === undefined && effort === undefined) return
   const path = `${await $.env.get('HOME')}/.claude/settings.json`
   const original = await readText($, path)
-  await $.command.run({ command: 'model', args: alias })
+  if (model !== undefined) await $.command.run({ command: 'model', args: model })
+  if (effort !== undefined) await $.command.run({ command: 'effort', args: effort })
   if (original === null) return
   const after = await readText($, path)
   if (after === null || after === original) return
-  if (!onlyModelDiffers(original, after)) {
-    $.ui.log('model-router: settings.json changed beyond the model while switching; left it as is')
+  if (!onlySessionKeysDiffer(original, after)) {
+    $.ui.log('model-router: settings.json changed beyond the model and effort while switching; left it as is')
     return
   }
   await $.fs.write(path, original)
@@ -266,12 +287,13 @@ async function readText($: Engine, path: string): Promise<string | null> {
 }
 
 /**
- * True when two settings files parse and differ in nothing but `model`.
+ * True when two settings files parse and differ in nothing but the keys
+ * /model and /effort write: `model` and `effortLevel`.
  */
-export function onlyModelDiffers(before: string, after: string): boolean {
+export function onlySessionKeysDiffer(before: string, after: string): boolean {
   try {
-    const { model: _before, ...restBefore } = JSON.parse(before) as Record<string, unknown>
-    const { model: _after, ...restAfter } = JSON.parse(after) as Record<string, unknown>
+    const { model: _m1, effortLevel: _e1, ...restBefore } = JSON.parse(before) as Record<string, unknown>
+    const { model: _m2, effortLevel: _e2, ...restAfter } = JSON.parse(after) as Record<string, unknown>
     return JSON.stringify(restBefore) === JSON.stringify(restAfter)
   } catch {
     return false

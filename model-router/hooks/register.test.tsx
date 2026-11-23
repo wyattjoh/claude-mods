@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { decisionLine, decisionRequest, isSameModel, modeLabel, onlyModelDiffers, parseChoices, readPick } from './register'
+import { decisionLine, effortFor, decisionRequest, isSameModel, modeLabel, onlySessionKeysDiffer, parseChoices, readPick } from './register'
 
 const OPTIONS = {
   endpoint: 'https://decider.example/v1/systemone',
@@ -67,14 +67,24 @@ describe('helpers', () => {
     expect(modeLabel(true, ON, 'done', { pick: 'sonnet', reason: 'p=0.71' })).toBe('[Auto] sonnet · p=0.71')
     expect(modeLabel(true, ON, 'done', { pick: null, reason: 'timed out after 2500ms' })).toBe('[Auto] kept — timed out after 2500ms')
     expect(decisionLine({ pick: 'sonnet', reason: 'p=0.71', latencyMs: 142.4 }, 'claude-sonnet-5-5')).toBe(
-      '[Auto] claude-sonnet-5-5 — p=0.71 · 142 ms · default model unchanged',
+      '[Auto] claude-sonnet-5-5 — p=0.71 · 142 ms · defaults unchanged',
     )
   })
 
+  test('reads the effort for an alias, with keep and unknown values leaving it alone', () => {
+    const options = { effortOpus: 'medium', effortHaiku: 'keep', effortSonnet: 'turbo' }
+    expect(effortFor(options, 'opus')).toBe('medium')
+    expect(effortFor(options, 'haiku')).toBeUndefined()
+    expect(effortFor(options, 'sonnet')).toBeUndefined()
+    expect(effortFor(options, 'custom')).toBeUndefined()
+    expect(modeLabel(true, ON, 'done', { pick: 'opus', effort: 'medium', reason: 'p=0.60' })).toBe('[Auto] opus · medium · p=0.60')
+  })
+
   test('restores only when nothing but the model changed', () => {
-    expect(onlyModelDiffers(SETTINGS, JSON.stringify({ model: 'sonnet', effortLevel: 'high' }))).toBe(true)
-    expect(onlyModelDiffers(SETTINGS, JSON.stringify({ model: 'sonnet', effortLevel: 'low' }))).toBe(false)
-    expect(onlyModelDiffers(SETTINGS, 'not json')).toBe(false)
+    expect(onlySessionKeysDiffer(SETTINGS, JSON.stringify({ model: 'sonnet', effortLevel: 'high' }))).toBe(true)
+    expect(onlySessionKeysDiffer(SETTINGS, JSON.stringify({ model: 'sonnet', effortLevel: 'low' }))).toBe(true)
+    expect(onlySessionKeysDiffer(SETTINGS, JSON.stringify({ model: 'sonnet', effortLevel: 'high', theme: 'x' }))).toBe(false)
+    expect(onlySessionKeysDiffer(SETTINGS, 'not json')).toBe(false)
   })
 })
 
@@ -106,9 +116,14 @@ function world(on: On, pick: { choice: string; p: number } | 'hang') {
   })
   on('command.run', (_, e) => {
     sent.commands.push(`/${e.command} ${e.args}`)
+    if (e.command === 'effort') {
+      const current = JSON.parse(files['/home/u/.claude/settings.json'] ?? '{}')
+      files['/home/u/.claude/settings.json'] = JSON.stringify({ ...current, effortLevel: e.args ?? '' }, null, 2)
+    }
     if (e.command === 'model') {
-      model = `claude-${e.args}-5-5`
-      files['/home/u/.claude/settings.json'] = JSON.stringify({ model: e.args, effortLevel: 'high' }, null, 2)
+      model = `claude-${e.args ?? ''}-5-5`
+      const current = JSON.parse(files['/home/u/.claude/settings.json'] ?? '{}')
+      files['/home/u/.claude/settings.json'] = JSON.stringify({ ...current, model: e.args ?? '' }, null, 2)
     }
     return {}
   })
@@ -135,7 +150,7 @@ test('the first prompt switches the session model, keeps the saved default and i
   expect(held).toEqual({ drop: 'model-router: picking a model for this session…' })
   await w.clock.advance(1)
 
-  expect(w.sent.commands).toEqual(['/model sonnet'])
+  expect(w.sent.commands).toEqual(['/model sonnet', '/effort high'])
   expect(w.model()).toBe('claude-sonnet-5-5')
   expect(w.files['/home/u/.claude/settings.json']).toBe(SETTINGS)
   expect(w.sent.prompts).toEqual(['add a test for parseDate'])
@@ -162,7 +177,18 @@ test('a timeout keeps the current model and still sends the prompt', { options: 
   expect(w.sent.prompts).toEqual(['hello'])
 })
 
-test('a pick of the model already running switches nothing', { options: OPTIONS }, async ($, on) => {
+test('a pick of the model already running only sets its effort, keeping the saved default', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, { choice: 'opus', p: 0.9 })
+
+  await $.prompt.submit(typed('plan a migration'))
+  await w.clock.advance(1)
+
+  expect(w.sent.commands).toEqual(['/effort medium'])
+  expect(w.files['/home/u/.claude/settings.json']).toBe(SETTINGS)
+  expect(w.sent.prompts).toEqual(['plan a migration'])
+})
+
+test('with effort set to keep, a pick of the running model changes nothing', { options: { ...OPTIONS, effortOpus: 'keep' } }, async ($, on) => {
   const w = world(on, { choice: 'opus', p: 0.9 })
 
   await $.prompt.submit(typed('plan a migration'))
@@ -170,7 +196,6 @@ test('a pick of the model already running switches nothing', { options: OPTIONS 
 
   expect(w.sent.commands).toEqual([])
   expect(w.sent.writes).toEqual([])
-  expect(w.sent.prompts).toEqual(['plan a migration'])
 })
 
 test('only the first prompt is routed', { options: OPTIONS }, async ($, on) => {
@@ -181,7 +206,7 @@ test('only the first prompt is routed', { options: OPTIONS }, async ($, on) => {
   const second = await $.prompt.submit(typed('second'))
 
   expect(second).toEqual({ text: 'second' })
-  expect(w.sent.commands).toEqual(['/model sonnet'])
+  expect(w.sent.commands).toEqual(['/model sonnet', '/effort high'])
 })
 
 test('the footer shows armed, then the decision, beside other labels', { options: OPTIONS }, async ($, on) => {
@@ -200,7 +225,7 @@ test('the footer shows armed, then the decision, beside other labels', { options
   await w.clock.advance(1)
 
   const after = await $.ui.mount(mode)
-  expect((await after.find({ type: 'Text' }))?.text).toBe('⏱ 4:12 · [Auto] sonnet · p=0.70')
+  expect((await after.find({ type: 'Text' }))?.text).toBe('⏱ 4:12 · [Auto] sonnet · high · p=0.70')
   await after.unmount()
 })
 
@@ -216,7 +241,7 @@ test('after /clear the first typed prompt is routed, even though turns() counts 
 
   expect(await $.prompt.submit(typed('ping'))).toEqual({ drop: 'model-router: picking a model for this session…' })
   await w.clock.advance(1)
-  expect(w.sent.commands).toEqual(['/model sonnet'])
+  expect(w.sent.commands).toEqual(['/model sonnet', '/effort high'])
 })
 
 test('a plugin reload after slash commands keeps the router armed', { options: OPTIONS }, async ($, on) => {

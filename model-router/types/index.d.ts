@@ -12,6 +12,8 @@ export type Route = {
   pick: string | null
   /** Why: the pick's probability, a timeout, an error, or below the threshold. */
   reason: string
+  /** The effort set with the model, from the /config row for that alias. */
+  effort?: string
   /** How long deciding and switching took. */
   latencyMs?: number
 }

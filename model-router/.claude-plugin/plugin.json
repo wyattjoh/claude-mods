@@ -36,6 +36,62 @@
       "title": "Model router: timeout (ms)",
       "description": "Give up on the endpoint after this long and keep the current model",
       "default": 2500
+    },
+    "effortHaiku": {
+      "type": "string",
+      "title": "Model router: effort for Haiku",
+      "description": "The effort set when routing to haiku; keep leaves the session's effort as it is",
+      "options": [
+        "keep",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "high"
+    },
+    "effortSonnet": {
+      "type": "string",
+      "title": "Model router: effort for Sonnet",
+      "description": "The effort set when routing to sonnet; keep leaves the session's effort as it is",
+      "options": [
+        "keep",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "high"
+    },
+    "effortOpus": {
+      "type": "string",
+      "title": "Model router: effort for Opus",
+      "description": "The effort set when routing to opus; keep leaves the session's effort as it is",
+      "options": [
+        "keep",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "medium"
+    },
+    "effortFable": {
+      "type": "string",
+      "title": "Model router: effort for Fable",
+      "description": "The effort set when routing to fable; keep leaves the session's effort as it is",
+      "options": [
+        "keep",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "high"
     }
   }
 }
