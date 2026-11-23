@@ -20,11 +20,13 @@ export type Route = {
 
 /**
  * Whether routing is on for this session, and why it was turned off: by
- * `/model-router off`, or by choosing a model yourself.
+ * `/model-router session off`, or by choosing a model yourself.
  */
 export type Toggle = {
   isOn: boolean
   reason: string | null
+  /** Set this session (`session on|off`, a model chosen by hand); absent, the global setting decides. */
+  isExplicit?: boolean
 }
 
 /**

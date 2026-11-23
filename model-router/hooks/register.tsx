@@ -11,6 +11,8 @@ const configAtom = atom({ plugin: 'model-router', key: 'config' } as const, null
 /** Decision models read a bounded window of the state; the head carries the request. */
 const MAX_STATE_CHARS = 1500
 
+const USAGE = 'session [on|off] | global [on|off] | reload | status'
+
 export type Choices = Record<string, string>
 
 /**
@@ -177,8 +179,8 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     await $.command.register({
       name: 'model-router',
-      description: 'Model router: show its state, turn routing on or off for this session, or reload its config file',
-      argumentHint: '[status | on | off | reload]',
+      description: 'Model router: show its state, turn routing on or off for this session or globally, or reload its config file',
+      argumentHint: USAGE,
     })
     await loadConfig($, options)
     if ((await read($, phaseAtom)) === 'armed' && (await hasConversation($))) await update($, phaseAtom, () => 'skipped')
@@ -197,16 +199,28 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
-    const label = await currentLabel($)
+    const label = await currentLabel($, options)
     return next({ ...e, props: { ...e.props, modes: [...e.props.modes, label] } })
   })
 
   on('command.run', { command: 'model-router' }, async ($, e) => {
-    const arg = e.args.trim().toLowerCase() || 'status'
-    if (!['status', 'on', 'off', 'reload'].includes(arg)) return { text: 'usage: /model-router [status | on | off | reload]' }
-    if (arg === 'on') await update($, toggleAtom, () => ON)
-    if (arg === 'off') await update($, toggleAtom, () => ({ isOn: false, reason: 'turned off' }))
-    if (arg === 'reload') {
+    const [scope = 'status', value, ...rest] = e.args.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    const isValue = value === undefined || value === 'on' || value === 'off'
+    const isScoped = scope === 'session' || scope === 'global'
+    if (rest.length > 0 || !isValue || (!isScoped && value !== undefined) || (!isScoped && scope !== 'status' && scope !== 'reload')) {
+      return { text: `usage: /model-router ${USAGE}` }
+    }
+    if (scope === 'session' && value !== undefined) {
+      await update($, toggleAtom, () => (value === 'on' ? { isOn: true, reason: null, isExplicit: true } : { isOn: false, reason: 'turned off', isExplicit: true }))
+    }
+    if (scope === 'global' && value !== undefined) {
+      const written = await $.config.set({ key: 'model-router.enabled', value: value === 'on' })
+      if ('deny' in written && typeof written.deny === 'string') return { text: `couldn't save: ${written.deny}` }
+      // The session follows the new setting, so the change shows at once.
+      await update($, toggleAtom, () => ON)
+      return { text: `routing ${value} for new sessions and this one` }
+    }
+    if (scope === 'reload') {
       const state = await loadConfig($, options)
       if (state.error) return { text: `config error in ${state.path}: ${state.error}` }
       const offered = Object.keys(state.config.models).join(', ') || 'none'
@@ -215,7 +229,10 @@ export const register: Register = (on, options) => {
     const model = await $.session.model()
     const route = await read($, routeAtom)
     const decision = route ? ` · ${decisionLine(route, model)}` : ''
-    return { text: `${await currentLabel($)} · session model ${model}${decision}` }
+    const label = await currentLabel($, options)
+    // The label already says "global off" when that is why routing is off.
+    const global = label.endsWith('global off') ? '' : ` · global ${isEnabled(options) ? 'on' : 'off'}`
+    return { text: `${label}${global} · session model ${model}${decision}` }
   })
 
   // Choosing a model yourself turns routing off for the session. The router's
@@ -237,7 +254,7 @@ export const register: Register = (on, options) => {
     // prompt is routed. The phase, not `$.session.turns()`, says whether the
     // conversation has started: turns() counts slash-command rows too.
     if (e.origin.kind !== 'composer' || e.command || e.isMeta) return next(e)
-    if (!(await read($, toggleAtom)).isOn) return next(e)
+    if (!effectiveToggle(options, await read($, toggleAtom)).isOn) return next(e)
     if ((await read($, phaseAtom)) !== 'armed') return next(e)
     const state = await read($, configAtom)
     if (!state || state.error || !isConfigured(state.config)) return next(e)
@@ -308,14 +325,28 @@ async function legacyOptions($: Engine): Promise<PluginOptions> {
   }
 }
 
-async function currentLabel($: Engine): Promise<string> {
+async function currentLabel($: Engine, options: PluginOptions): Promise<string> {
   const state = await read($, configAtom)
   if (state?.error) return '[Auto] off — config error'
-  return modeLabel(isConfigured(state?.config ?? DEFAULT_CONFIG), await read($, toggleAtom), await read($, phaseAtom), await read($, routeAtom))
+  const toggle = effectiveToggle(options, await read($, toggleAtom))
+  return modeLabel(isConfigured(state?.config ?? DEFAULT_CONFIG), toggle, await read($, phaseAtom), await read($, routeAtom))
+}
+
+function isEnabled(options: PluginOptions): boolean {
+  return options.enabled !== false
+}
+
+/**
+ * Whether routing is on now: a choice made this session (`session on|off`,
+ * a model chosen by hand) wins; otherwise the global /config row decides.
+ */
+export function effectiveToggle(options: PluginOptions, toggle: Toggle): Toggle {
+  if (toggle.isExplicit) return toggle
+  return isEnabled(options) ? ON : { isOn: false, reason: 'global off' }
 }
 
 async function turnOff($: Engine, reason: string) {
-  await update($, toggleAtom, () => ({ isOn: false, reason }))
+  await update($, toggleAtom, () => ({ isOn: false, reason, isExplicit: true }))
 }
 
 function isConfigured(config: Config): boolean {

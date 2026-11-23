@@ -300,7 +300,7 @@ test('a resumed session is skipped', { options: OPTIONS }, async ($, on) => {
   expect(w.sent.commands).toEqual([])
 })
 
-test('typing /model yourself turns routing off; /model-router on turns it back on', { options: OPTIONS }, async ($, on) => {
+test('typing /model yourself turns routing off; /model-router session on turns it back on', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 })
   await start($)
   const person = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
@@ -308,7 +308,7 @@ test('typing /model yourself turns routing off; /model-router on turns it back o
   await $.command.run({ command: 'model', args: 'opus', ...person } as never)
   expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
 
-  await $.command.run({ command: 'model-router', args: 'on', ...person } as never)
+  await $.command.run({ command: 'model-router', args: 'session on', ...person } as never)
   expect(await $.prompt.submit(typed('hello'))).toEqual({ drop: 'model-router: picking a model for this session…' })
   await w.clock.advance(1)
   expect(w.sent.commands).toContain('/model sonnet')
@@ -356,6 +356,49 @@ test('/model-router reload picks up an edit to the config file', { options: OPTI
   w.files[CONFIG_PATH] = JSON.stringify(CONFIG)
   const reloaded = await $.command.run({ command: 'model-router', args: 'reload', ...person } as never)
   expect((reloaded as { text: string }).text).toBe(`reloaded ${CONFIG_PATH} · endpoint ${CONFIG.endpoint} · offers haiku, sonnet, opus`)
+})
+
+test('global off keeps routing off; session on overrides it for this session', { options: { ...OPTIONS, enabled: false } }, async ($, on) => {
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
+  await start($)
+  const person = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
+
+  const status = await $.command.run({ command: 'model-router', args: '', ...person } as never)
+  expect((status as { text: string }).text).toBe('[Auto] off — global off · session model claude-opus-5-5')
+  expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
+
+  await $.command.run({ command: 'model-router', args: 'session on', ...person } as never)
+  expect(await $.prompt.submit(typed('hello'))).toEqual({ drop: 'model-router: picking a model for this session…' })
+  await w.clock.advance(1)
+  expect(w.sent.commands).toContain('/model sonnet')
+})
+
+test('global off saves the /config row and turns this session off too', { options: OPTIONS }, async ($, on) => {
+  world(on, { choice: 'sonnet', p: 0.7 })
+  const written: [string, unknown][] = []
+  on('config.set', (_, e) => {
+    written.push([e.key, e.value])
+    return { value: e.value }
+  })
+  await start($)
+  const person = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
+
+  await $.command.run({ command: 'model-router', args: 'session off', ...person } as never)
+  const result = await $.command.run({ command: 'model-router', args: 'global on', ...person } as never)
+
+  expect(written).toEqual([['model-router.enabled', true]])
+  expect((result as { text: string }).text).toBe('routing on for new sessions and this one')
+  expect(await $.prompt.submit(typed('hi'))).toEqual({ drop: 'model-router: picking a model for this session…' })
+})
+
+test('unknown arguments print the usage', { options: OPTIONS }, async ($, on) => {
+  world(on, { choice: 'sonnet', p: 0.7 })
+  await start($)
+  const person = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
+  for (const args of ['on', 'session maybe', 'global on now', 'reload on']) {
+    const result = await $.command.run({ command: 'model-router', args, ...person } as never)
+    expect((result as { text: string }).text).toBe('usage: /model-router session [on|off] | global [on|off] | reload | status')
+  }
 })
 
 test('with no endpoint the prompt passes untouched', { options: OPTIONS }, async ($, on) => {

@@ -144,7 +144,8 @@ Picks the session's model from its first prompt. The prompt goes to a decision e
 - **Your saved default model doesn't change.** `/model` saves the model it switches to as your default, so the router puts `~/.claude/settings.json` back the way it was right after the switch. If anything else in that file changed in the meantime, it leaves the file alone and says so. Claude Code's own "saved as your default" line still appears; the router's notice after it is the accurate one.
 - If the endpoint times out, errors, or picks below the probability threshold, the session keeps its current model and the prompt is sent unchanged.
 - The footer's mode labels show the router's state in the same `[Auto]` shape as the Pi jev-router: `[Auto] armed`, `[Auto] routing…`, `[Auto] sonnet · p=0.71`, `[Auto] kept — <reason>`, `[Auto] skipped` (a resumed session) or `[Auto] off` (no endpoint). A dim transcript line records each decision, such as `[Auto] claude-sonnet-5-5 — p=0.71 · 142 ms · default model unchanged`, and `/model-router` repeats it.
-- Choosing a model yourself turns routing off for the session: a typed `/model <name>` or a pick in the model picker. The footer then reads `[Auto] off — manual /model` (or `— model picker`). `/model-router off` turns it off by hand, and `/model-router on` turns it back on; the router's own switches never turn it off.
+- Choosing a model yourself turns routing off for the session: a typed `/model <name>` or a pick in the model picker. The footer then reads `[Auto] off — manual /model` (or `— model picker`). `/model-router session off` turns it off by hand, and `/model-router session on` turns it back on; the router's own switches never turn it off.
+- `/model-router global off` stops routing in new sessions (and this one) until `global on`; the footer reads `[Auto] off — global off`. `session on` still routes one session while it's off globally.
 
 ### Install
 
@@ -160,6 +161,7 @@ Type `model router` in `/config` to filter to these rows. A change applies at on
 
 | Row | Default | Effect |
 | --- | --- | --- |
+| Model router: enabled | `true` | Route new sessions; `/model-router global on\|off` writes it |
 | Model router: Haiku / Sonnet / Opus / Fable effort | `high`, `high`, `medium`, `high` | The effort set with `/effort` when routing to that model (also when it's already the session's model); `keep` leaves it. Like the model, your saved default effort is put back afterwards |
 | Model router: minimum probability | `0.4` | The pick's minimum probability; below it the current model stays |
 | Model router: timeout (ms) | `2500` | How long to wait for the endpoint |
@@ -185,7 +187,8 @@ Each key under `models` is an alias `/model` accepts, and its value tells the en
 ### Commands
 
 ```
-/model-router          # state and this session's decision (same as status)
-/model-router on       # turn routing back on for this session; off turns it off
-/model-router reload   # re-read the config file
+/model-router                  # state and this session's decision (same as status)
+/model-router session on|off   # this session only
+/model-router global on|off    # saved: new sessions, and this one
+/model-router reload           # re-read the config file
 ```
