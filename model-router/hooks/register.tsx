@@ -1,8 +1,9 @@
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Engine, PluginOptions, Register } from 'claude-code'
-import type { Route } from '../types'
+import type { Phase, Route } from '../types'
 
-const routedRef = { plugin: 'model-router', key: 'routed' } as const
-const routeRef = { plugin: 'model-router', key: 'route' } as const
+const phaseAtom = atom({ plugin: 'model-router', key: 'phase' } as const, 'armed')
+const routeAtom = atom({ plugin: 'model-router', key: 'route' } as const, null)
 
 /** Decision models read a bounded window of the state; the head carries the request. */
 const MAX_STATE_CHARS = 1500
@@ -63,41 +64,75 @@ export function isSameModel(alias: string, sessionModel: string): boolean {
   return a === s || s.includes(`-${a}-`) || s.startsWith(`${a}-`)
 }
 
+/**
+ * The footer label, in the Pi router's `[Auto] model — reason` shape.
+ */
+export function modeLabel(isOn: boolean, phase: Phase, route: Route | null): string {
+  if (!isOn) return '[Auto] off'
+  if (phase === 'armed') return '[Auto] armed'
+  if (phase === 'routing') return '[Auto] routing…'
+  if (phase === 'skipped') return '[Auto] skipped'
+  if (route?.pick) return `[Auto] ${route.pick} · ${route.reason}`
+  return `[Auto] kept — ${route?.reason ?? 'no decision'}`
+}
+
+/**
+ * The transcript line for a decision, like the Pi router's entry:
+ * `[Auto] model — reason · latency`.
+ */
+export function decisionLine(route: Route, model: string): string {
+  const latency = route.latencyMs === undefined ? '' : ` · ${Math.round(route.latencyMs)} ms`
+  const head = route.pick ? `[Auto] ${model}` : `[Auto] kept ${model}`
+  return `${head} — ${route.reason}${latency}${route.pick ? ' · default model unchanged' : ''}`
+}
+
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     await $.command.register({ name: 'model-router', description: "Show the model router's decision for this session" })
+    if ((await read($, phaseAtom)) === 'armed' && (await $.session.turns()) > 0) await update($, phaseAtom, () => 'skipped')
     return result
   })
 
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear') {
-      await $.state.set(routedRef, false)
-      await $.state.set(routeRef, null)
+      await update($, phaseAtom, () => 'armed')
+      await update($, routeAtom, () => null)
     }
     return next(e)
   })
 
+  on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
+    const label = modeLabel(isConfigured(options), await read($, phaseAtom), await read($, routeAtom))
+    return next({ ...e, props: { ...e.props, modes: [...e.props.modes, label] } })
+  })
+
   on('command.run', { command: 'model-router' }, async $ => {
-    const route = (await $.state.get(routeRef)).value
     const model = await $.session.model()
-    if (!endpointOf(options)) return { text: 'model-router: off (no endpoint set in /config)' }
-    if (!route) return { text: `model-router: no prompt routed yet; session model ${model}` }
-    return { text: `model-router: ${route.pick ?? 'kept the current model'} (${route.reason}); session model ${model}` }
+    const route = await read($, routeAtom)
+    const label = modeLabel(isConfigured(options), await read($, phaseAtom), route)
+    return { text: route ? decisionLine(route, model) : `${label} · session model ${model}` }
   })
 
   on('prompt.submit', async ($, e, next) => {
     if (e.origin.kind !== 'composer' || e.command || e.isMeta || e.attachments?.length) return next(e)
-    if (!endpointOf(options) || Object.keys(parseChoices(options.choices)).length === 0) return next(e)
-    if ((await $.state.get(routedRef)).value === true) return next(e)
-    await $.state.set(routedRef, true)
-    if ((await $.session.turns()) > 0) return next(e)
+    if (!isConfigured(options)) return next(e)
+    if ((await read($, phaseAtom)) !== 'armed') return next(e)
+    if ((await $.session.turns()) > 0) {
+      await update($, phaseAtom, () => 'skipped')
+      return next(e)
+    }
+    await update($, phaseAtom, () => 'routing')
     // /model can't run inside a hook the turn waits on, so hold the prompt,
     // switch once the session is idle, then send the prompt as typed.
     const text = e.text
     $.clock.after(0, () => routeThenSubmit($, options, text))
     return { drop: 'model-router: picking a model for this session…' }
   })
+}
+
+function isConfigured(options: PluginOptions): boolean {
+  return endpointOf(options) !== '' && Object.keys(parseChoices(options.choices)).length > 0
 }
 
 function endpointOf(options: PluginOptions): string {
@@ -110,16 +145,17 @@ function numberOption(options: PluginOptions, key: 'minProbability' | 'timeoutMs
 }
 
 async function routeThenSubmit($: Engine, options: PluginOptions, text: string) {
+  const startedAt = await $.clock.now()
   try {
-    const route = await decide($, options, text)
-    await $.state.set(routeRef, route)
-    if (route.pick !== null && !isSameModel(route.pick, await $.session.model())) {
-      await switchForSession($, route.pick)
-      $.ui.log(`model-router: this session runs ${route.pick} (${route.reason}); your default model is unchanged`)
-    }
+    const decided = await decide($, options, text)
+    const route = { ...decided, latencyMs: (await $.clock.now()) - startedAt }
+    if (route.pick !== null && !isSameModel(route.pick, await $.session.model())) await switchForSession($, route.pick)
+    await update($, routeAtom, () => route)
+    $.ui.log(decisionLine(route, await $.session.model()))
   } catch (error) {
-    await $.state.set(routeRef, { pick: null, reason: `error: ${String(error).slice(0, 120)}` })
+    await update($, routeAtom, () => ({ pick: null, reason: `error: ${String(error).slice(0, 120)}` }))
   } finally {
+    await update($, phaseAtom, () => 'done')
     await $.prompt.submit({ text, asUser: true })
   }
 }

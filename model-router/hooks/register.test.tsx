@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { decisionRequest, isSameModel, onlyModelDiffers, parseChoices, readPick } from './register'
+import { decisionLine, decisionRequest, isSameModel, modeLabel, onlyModelDiffers, parseChoices, readPick } from './register'
 
 const OPTIONS = {
   endpoint: 'https://decider.example/v1/systemone',
@@ -38,6 +38,18 @@ describe('helpers', () => {
     expect(isSameModel('opus', 'claude-opus-5-5')).toBe(true)
     expect(isSameModel('sonnet', 'claude-opus-5-5')).toBe(false)
     expect(isSameModel('claude-opus-5-5', 'claude-opus-5-5')).toBe(true)
+  })
+
+  test('labels each phase in the [Auto] shape', () => {
+    expect(modeLabel(false, 'armed', null)).toBe('[Auto] off')
+    expect(modeLabel(true, 'armed', null)).toBe('[Auto] armed')
+    expect(modeLabel(true, 'routing', null)).toBe('[Auto] routing…')
+    expect(modeLabel(true, 'skipped', null)).toBe('[Auto] skipped')
+    expect(modeLabel(true, 'done', { pick: 'sonnet', reason: 'p=0.71' })).toBe('[Auto] sonnet · p=0.71')
+    expect(modeLabel(true, 'done', { pick: null, reason: 'timed out after 2500ms' })).toBe('[Auto] kept — timed out after 2500ms')
+    expect(decisionLine({ pick: 'sonnet', reason: 'p=0.71', latencyMs: 142.4 }, 'claude-sonnet-5-5')).toBe(
+      '[Auto] claude-sonnet-5-5 — p=0.71 · 142 ms · default model unchanged',
+    )
   })
 
   test('restores only when nothing but the model changed', () => {
@@ -130,6 +142,26 @@ test('only the first prompt is routed', { options: OPTIONS }, async ($, on) => {
 
   expect(second).toEqual({ text: 'second' })
   expect(w.sent.commands).toEqual(['/model sonnet'])
+})
+
+test('the footer shows armed, then the decision, beside other labels', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
+  const mode = { plugin: 'model-router', component: 'SessionMode', surface: 'terminal', props: { modes: ['⏱ 4:12'] } } as never
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>{(e.props as { modes: string[] }).modes.join(' · ')}</Text>
+  })
+
+  const before = await $.ui.mount(mode)
+  expect((await before.find({ type: 'Text' }))?.text).toBe('⏱ 4:12 · [Auto] armed')
+  await before.unmount()
+
+  await $.prompt.submit(typed('add a test'))
+  await w.clock.advance(1)
+
+  const after = await $.ui.mount(mode)
+  expect((await after.find({ type: 'Text' }))?.text).toBe('⏱ 4:12 · [Auto] sonnet · p=0.70')
+  await after.unmount()
 })
 
 test('with no endpoint the prompt passes untouched', { options: { ...OPTIONS, endpoint: '' } }, async ($, on) => {

@@ -142,7 +142,7 @@ Picks the session's model from its first prompt. The prompt goes to a decision e
 - The prompt is held while the endpoint answers (about 100–300 ms), the model is switched, and the prompt is then sent as typed. A dim notice says the prompt is being routed.
 - **Your saved default model doesn't change.** `/model` saves the model it switches to as your default, so the router puts `~/.claude/settings.json` back the way it was right after the switch. If anything else in that file changed in the meantime, it leaves the file alone and says so. Claude Code's own "saved as your default" line still appears; the router's notice after it is the accurate one.
 - If the endpoint times out, errors, or picks below the probability threshold, the session keeps its current model and the prompt is sent unchanged.
-- `/model-router` shows what was decided for this session.
+- The footer's mode labels show the router's state in the same `[Auto]` shape as the Pi jev-router: `[Auto] armed`, `[Auto] routing…`, `[Auto] sonnet · p=0.71`, `[Auto] kept — <reason>`, `[Auto] skipped` (a resumed session) or `[Auto] off` (no endpoint). A dim transcript line records each decision, such as `[Auto] claude-sonnet-5-5 — p=0.71 · 142 ms · default model unchanged`, and `/model-router` repeats it.
 
 ### Install
 

@@ -1,4 +1,10 @@
 /**
+ * Where the router stands this session: waiting for the first prompt, asking
+ * the endpoint, finished, or skipped (a resumed session).
+ */
+export type Phase = 'armed' | 'routing' | 'done' | 'skipped'
+
+/**
  * What the router decided for this session's first prompt.
  */
 export type Route = {
@@ -6,14 +12,14 @@ export type Route = {
   pick: string | null
   /** Why: the pick's probability, a timeout, an error, or below the threshold. */
   reason: string
+  /** How long deciding and switching took. */
+  latencyMs?: number
 }
 
 declare module 'claude-code' {
   interface PluginState {
     'model-router': {
-      /** Set once the session's first prompt has been routed; reset by /clear. */
-      routed: boolean
-      /** The last decision, for /model-router status. */
+      phase: Phase
       route: Route | null
     }
   }
