@@ -19,6 +19,11 @@
       "name": "effort-keys",
       "source": "./effort-keys",
       "description": "Step Claude Code's own effort level up or down from a key, so the status line and CLAUDE_EFFORT follow"
+    },
+    {
+      "name": "model-router",
+      "source": "./model-router",
+      "description": "Pick the session's model from its first prompt with a System One decision endpoint, without changing your saved default"
     }
   ]
 }

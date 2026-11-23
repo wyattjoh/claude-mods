@@ -133,3 +133,31 @@ Settings (in `/config`):
 | --- | --- | --- |
 | `lowest` | `low` | The lowest level the keys step to |
 | `highest` | `xhigh` | The highest level the keys step to |
+
+## model-router
+
+Picks the session's model from its first prompt. The prompt goes to a decision endpoint that speaks the [System One API](https://typesafe.ai) (`POST /v1/systemone`, a `choice` question), such as a self-hosted typed-decision model. The router then switches Claude Code's own model, so the status line, `/model` and compaction all show the routed model.
+
+- Only the first prompt you type in a session is routed (again after `/clear`). Slash commands, prompts with images, and resumed sessions are left alone.
+- The prompt is held while the endpoint answers (about 100–300 ms), the model is switched, and the prompt is then sent as typed. A dim notice says the prompt is being routed.
+- **Your saved default model doesn't change.** `/model` saves the model it switches to as your default, so the router puts `~/.claude/settings.json` back the way it was right after the switch. If anything else in that file changed in the meantime, it leaves the file alone and says so. Claude Code's own "saved as your default" line still appears; the router's notice after it is the accurate one.
+- If the endpoint times out, errors, or picks below the probability threshold, the session keeps its current model and the prompt is sent unchanged.
+- `/model-router` shows what was decided for this session.
+
+### Install
+
+```
+/plugin install model-router --marketplace wyattjoh/claude-mods
+```
+
+Routing is off until you set an endpoint (in `/config`, or `claude plugin install model-router@claude-mods --config endpoint=<url>`).
+
+Settings:
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `endpoint` | empty | URL of the System One endpoint; empty turns routing off |
+| `choices` | haiku, sonnet, opus with short descriptions | `alias: when to use it` entries separated by `;`; aliases are what `/model` accepts |
+| `instructions` | "Which Claude model should handle this coding-assistant request? …" | The question asked about the prompt |
+| `minProbability` | `0.4` | The pick's minimum probability; below it the current model stays |
+| `timeoutMs` | `2500` | How long to wait for the endpoint |

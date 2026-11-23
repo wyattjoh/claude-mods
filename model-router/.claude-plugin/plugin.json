@@ -1,0 +1,41 @@
+{
+  "name": "model-router",
+  "version": "0.1.0",
+  "description": "Pick the session's model from its first prompt with a System One decision endpoint, without changing your saved default",
+  "author": {
+    "name": "Wyatt Johnson"
+  },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "endpoint": {
+      "type": "string",
+      "title": "Model router: endpoint",
+      "description": "URL of a System One compatible decision API (POST /v1/systemone); empty turns routing off",
+      "default": ""
+    },
+    "choices": {
+      "type": "string",
+      "title": "Model router: choices",
+      "description": "The models to choose between, as \"alias: when to use it\" entries separated by semicolons; aliases are what /model accepts",
+      "default": "haiku: quick lookups, simple questions, small one-line edits; sonnet: everyday coding such as features, moderate multi-file changes, debugging and tests; opus: hard problems such as architecture, deep debugging, large refactors, research and planning"
+    },
+    "instructions": {
+      "type": "string",
+      "title": "Model router: question",
+      "description": "The question asked about the first prompt",
+      "default": "Which Claude model should handle this coding-assistant request? Pick the smallest model that will do it well."
+    },
+    "minProbability": {
+      "type": "number",
+      "title": "Model router: minimum probability",
+      "description": "Keep the current model unless the pick has at least this probability (0 to 1)",
+      "default": 0.4
+    },
+    "timeoutMs": {
+      "type": "number",
+      "title": "Model router: timeout (ms)",
+      "description": "Give up on the endpoint after this long and keep the current model",
+      "default": 2500
+    }
+  }
+}

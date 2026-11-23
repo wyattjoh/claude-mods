@@ -1,0 +1,140 @@
+import { describe, expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+import { decisionRequest, isSameModel, onlyModelDiffers, parseChoices, readPick } from './register'
+
+const OPTIONS = {
+  endpoint: 'https://decider.example/v1/systemone',
+  choices: 'haiku: quick questions; sonnet: everyday coding; opus: hard problems',
+  instructions: 'Which model?',
+  minProbability: 0.4,
+  timeoutMs: 2500,
+}
+
+const SETTINGS = JSON.stringify({ model: 'opus', effortLevel: 'high' }, null, 2)
+
+describe('helpers', () => {
+  test('parses choices, skipping malformed entries', () => {
+    expect(parseChoices('haiku: quick; bad entry; : empty; opus: hard: really')).toEqual({ haiku: 'quick', opus: 'hard: really' })
+    expect(parseChoices(undefined)).toEqual({})
+  })
+
+  test('builds a System One choice question over the head of the prompt', () => {
+    const body = decisionRequest('x'.repeat(5000), { haiku: 'quick' }, 'Which?')
+    expect(body.state.request.length).toBe(1500)
+    expect(body.questions.model).toEqual({ type: 'choice', instructions: 'Which?', criteria: { haiku: 'quick' } })
+  })
+
+  test('takes a pick only at or above the threshold and among the choices', () => {
+    const choices = { haiku: 'a', opus: 'b' }
+    const answer = (choice: string, p: number) => ({ answers: { model: { choice, probabilities: { [choice]: p } } } })
+    expect(readPick(answer('opus', 0.6), choices, 0.4).pick).toBe('opus')
+    expect(readPick(answer('opus', 0.3), choices, 0.4).pick).toBeNull()
+    expect(readPick(answer('gpt', 0.9), choices, 0.4).pick).toBeNull()
+    expect(readPick({ error: { code: 'x' } }, choices, 0.4).pick).toBeNull()
+  })
+
+  test('matches aliases against full model ids', () => {
+    expect(isSameModel('opus', 'claude-opus-5-5')).toBe(true)
+    expect(isSameModel('sonnet', 'claude-opus-5-5')).toBe(false)
+    expect(isSameModel('claude-opus-5-5', 'claude-opus-5-5')).toBe(true)
+  })
+
+  test('restores only when nothing but the model changed', () => {
+    expect(onlyModelDiffers(SETTINGS, JSON.stringify({ model: 'sonnet', effortLevel: 'high' }))).toBe(true)
+    expect(onlyModelDiffers(SETTINGS, JSON.stringify({ model: 'sonnet', effortLevel: 'low' }))).toBe(false)
+    expect(onlyModelDiffers(SETTINGS, 'not json')).toBe(false)
+  })
+})
+
+/**
+ * The engine beneath the router: a settings file /model rewrites, a decision
+ * endpoint answering `pick`, and the prompts and commands the router sends.
+ */
+function world(on: On, pick: { choice: string; p: number } | 'hang') {
+  const clock = mock.clock(on, { now: 0 })
+  mock.env(on, { HOME: '/home/u' })
+  const files: Record<string, string> = { '/home/u/.claude/settings.json': SETTINGS }
+  const sent = { prompts: [] as string[], commands: [] as string[], writes: [] as string[] }
+  let model = 'claude-opus-5-5'
+  on('session.model', () => ({ value: model }))
+  on('session.turns', () => ({ value: 0 }))
+  on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }) as never)
+  on('fs.write', (_, e) => {
+    files[e.path] = e.text
+    sent.writes.push(e.path)
+    return { value: undefined } as never
+  })
+  on('http.fetch', () => {
+    if (pick === 'hang') return new Promise(() => {}) as never
+    const body = { answers: { model: { choice: pick.choice, probabilities: { [pick.choice]: pick.p } } } }
+    return { value: { status: 200, ok: true, text: JSON.stringify(body), headers: {} } } as never
+  })
+  on('command.run', (_, e) => {
+    sent.commands.push(`/${e.command} ${e.args}`)
+    if (e.command === 'model') {
+      model = `claude-${e.args}-5-5`
+      files['/home/u/.claude/settings.json'] = JSON.stringify({ model: e.args, effortLevel: 'high' }, null, 2)
+    }
+    return {}
+  })
+  on('prompt.submit', (_, e) => {
+    sent.prompts.push(e.text)
+    return { text: e.text }
+  })
+  return { clock, files, sent, model: () => model }
+}
+
+const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer' } }) as never
+
+test('the first prompt switches the session model, keeps the saved default and is sent as typed', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
+
+  const held = await $.prompt.submit(typed('add a test for parseDate'))
+  expect(held).toEqual({ drop: 'model-router: picking a model for this session…' })
+  await w.clock.advance(1)
+
+  expect(w.sent.commands).toEqual(['/model sonnet'])
+  expect(w.model()).toBe('claude-sonnet-5-5')
+  expect(w.files['/home/u/.claude/settings.json']).toBe(SETTINGS)
+  expect(w.sent.prompts).toEqual(['add a test for parseDate'])
+})
+
+test('a timeout keeps the current model and still sends the prompt', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, 'hang')
+
+  await $.prompt.submit(typed('hello'))
+  await w.clock.advance(3000)
+
+  expect(w.sent.commands).toEqual([])
+  expect(w.sent.prompts).toEqual(['hello'])
+})
+
+test('a pick of the model already running switches nothing', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, { choice: 'opus', p: 0.9 })
+
+  await $.prompt.submit(typed('plan a migration'))
+  await w.clock.advance(1)
+
+  expect(w.sent.commands).toEqual([])
+  expect(w.sent.writes).toEqual([])
+  expect(w.sent.prompts).toEqual(['plan a migration'])
+})
+
+test('only the first prompt is routed', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
+
+  await $.prompt.submit(typed('first'))
+  await w.clock.advance(1)
+  const second = await $.prompt.submit(typed('second'))
+
+  expect(second).toEqual({ text: 'second' })
+  expect(w.sent.commands).toEqual(['/model sonnet'])
+})
+
+test('with no endpoint the prompt passes untouched', { options: { ...OPTIONS, endpoint: '' } }, async ($, on) => {
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
+
+  expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
+  expect(w.sent.commands).toEqual([])
+})
