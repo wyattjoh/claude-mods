@@ -1,9 +1,11 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Engine, PluginOptions, Register } from 'claude-code'
-import type { Phase, Route } from '../types'
+import type { Phase, Route, Toggle } from '../types'
 
 const phaseAtom = atom({ plugin: 'model-router', key: 'phase' } as const, 'armed')
 const routeAtom = atom({ plugin: 'model-router', key: 'route' } as const, null)
+const ON: Toggle = { isOn: true, reason: null }
+const toggleAtom = atom({ plugin: 'model-router', key: 'toggle' } as const, ON)
 
 /** Decision models read a bounded window of the state; the head carries the request. */
 const MAX_STATE_CHARS = 1500
@@ -67,8 +69,9 @@ export function isSameModel(alias: string, sessionModel: string): boolean {
 /**
  * The footer label, in the Pi router's `[Auto] model — reason` shape.
  */
-export function modeLabel(isOn: boolean, phase: Phase, route: Route | null): string {
-  if (!isOn) return '[Auto] off'
+export function modeLabel(isConfigured: boolean, toggle: Toggle, phase: Phase, route: Route | null): string {
+  if (!isConfigured) return '[Auto] off'
+  if (!toggle.isOn) return toggle.reason ? `[Auto] off — ${toggle.reason}` : '[Auto] off'
   if (phase === 'armed') return '[Auto] armed'
   if (phase === 'routing') return '[Auto] routing…'
   if (phase === 'skipped') return '[Auto] skipped'
@@ -89,7 +92,7 @@ export function decisionLine(route: Route, model: string): string {
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
-    await $.command.register({ name: 'model-router', description: "Show the model router's decision for this session" })
+    await $.command.register({ name: 'model-router', description: 'Model router: on, off, or status (the default)' })
     if ((await read($, phaseAtom)) === 'armed' && (await $.session.turns()) > 0) await update($, phaseAtom, () => 'skipped')
     return result
   })
@@ -106,15 +109,34 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
-    const label = modeLabel(isConfigured(options), await read($, phaseAtom), await read($, routeAtom))
+    const label = modeLabel(isConfigured(options), await read($, toggleAtom), await read($, phaseAtom), await read($, routeAtom))
     return next({ ...e, props: { ...e.props, modes: [...e.props.modes, label] } })
   })
 
-  on('command.run', { command: 'model-router' }, async $ => {
+  on('command.run', { command: 'model-router' }, async ($, e) => {
+    const arg = e.args.trim().toLowerCase()
+    if (arg === 'on') await update($, toggleAtom, () => ON)
+    if (arg === 'off') await update($, toggleAtom, () => ({ isOn: false, reason: 'turned off' }))
+    if (arg !== '' && arg !== 'on' && arg !== 'off' && arg !== 'status') return { text: 'usage: /model-router [on | off | status]' }
     const model = await $.session.model()
     const route = await read($, routeAtom)
-    const label = modeLabel(isConfigured(options), await read($, phaseAtom), route)
-    return { text: route ? decisionLine(route, model) : `${label} · session model ${model}` }
+    const label = modeLabel(isConfigured(options), await read($, toggleAtom), await read($, phaseAtom), route)
+    const decision = route ? ` · ${decisionLine(route, model)}` : ''
+    return { text: `${label} · session model ${model}${decision}` }
+  })
+
+  // Choosing a model yourself turns routing off for the session. The router's
+  // own /model runs skip this hook, and its switches are source 'command'.
+  on('command.run', { command: 'model' }, async ($, e, next) => {
+    const result = await next(e)
+    if (e.origin.kind === 'composer' && e.args.trim() !== '') await turnOff($, 'manual /model')
+    return result
+  })
+
+  on('classic.PostModelSwitch', async ($, e, next) => {
+    const result = await next(e)
+    if (e.source === 'picker') await turnOff($, 'model picker')
+    return result
   })
 
   on('prompt.submit', async ($, e, next) => {
@@ -122,7 +144,7 @@ export const register: Register = (on, options) => {
     // prompt is routed. The phase, not `$.session.turns()`, says whether the
     // conversation has started: turns() counts slash-command rows too.
     if (e.origin.kind !== 'composer' || e.command || e.isMeta) return next(e)
-    if (!isConfigured(options)) return next(e)
+    if (!isConfigured(options) || !(await read($, toggleAtom)).isOn) return next(e)
     if ((await read($, phaseAtom)) !== 'armed') return next(e)
     if (e.attachments?.length) {
       await update($, phaseAtom, () => 'skipped')
@@ -135,6 +157,10 @@ export const register: Register = (on, options) => {
     $.clock.after(0, () => routeThenSubmit($, options, text))
     return { drop: 'model-router: picking a model for this session…' }
   })
+}
+
+async function turnOff($: Engine, reason: string) {
+  await update($, toggleAtom, () => ({ isOn: false, reason }))
 }
 
 function isConfigured(options: PluginOptions): boolean {

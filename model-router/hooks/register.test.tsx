@@ -11,6 +11,8 @@ const OPTIONS = {
   timeoutMs: 2500,
 }
 
+const ON = { isOn: true, reason: null }
+
 const SETTINGS = JSON.stringify({ model: 'opus', effortLevel: 'high' }, null, 2)
 
 describe('helpers', () => {
@@ -57,12 +59,13 @@ describe('helpers', () => {
   })
 
   test('labels each phase in the [Auto] shape', () => {
-    expect(modeLabel(false, 'armed', null)).toBe('[Auto] off')
-    expect(modeLabel(true, 'armed', null)).toBe('[Auto] armed')
-    expect(modeLabel(true, 'routing', null)).toBe('[Auto] routing…')
-    expect(modeLabel(true, 'skipped', null)).toBe('[Auto] skipped')
-    expect(modeLabel(true, 'done', { pick: 'sonnet', reason: 'p=0.71' })).toBe('[Auto] sonnet · p=0.71')
-    expect(modeLabel(true, 'done', { pick: null, reason: 'timed out after 2500ms' })).toBe('[Auto] kept — timed out after 2500ms')
+    expect(modeLabel(true, { isOn: false, reason: 'manual /model' }, 'armed', null)).toBe('[Auto] off — manual /model')
+    expect(modeLabel(false, ON, 'armed', null)).toBe('[Auto] off')
+    expect(modeLabel(true, ON, 'armed', null)).toBe('[Auto] armed')
+    expect(modeLabel(true, ON, 'routing', null)).toBe('[Auto] routing…')
+    expect(modeLabel(true, ON, 'skipped', null)).toBe('[Auto] skipped')
+    expect(modeLabel(true, ON, 'done', { pick: 'sonnet', reason: 'p=0.71' })).toBe('[Auto] sonnet · p=0.71')
+    expect(modeLabel(true, ON, 'done', { pick: null, reason: 'timed out after 2500ms' })).toBe('[Auto] kept — timed out after 2500ms')
     expect(decisionLine({ pick: 'sonnet', reason: 'p=0.71', latencyMs: 142.4 }, 'claude-sonnet-5-5')).toBe(
       '[Auto] claude-sonnet-5-5 — p=0.71 · 142 ms · default model unchanged',
     )
@@ -224,6 +227,28 @@ test('a resumed session is skipped', { options: OPTIONS }, async ($, on) => {
 
   expect(await $.prompt.submit(typed('continue'))).toEqual({ text: 'continue' })
   expect(w.sent.commands).toEqual([])
+})
+
+test('typing /model yourself turns routing off; /model-router on turns it back on', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
+  const person = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
+
+  await $.command.run({ command: 'model', args: 'opus', ...person } as never)
+  expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
+
+  await $.command.run({ command: 'model-router', args: 'on', ...person } as never)
+  expect(await $.prompt.submit(typed('hello'))).toEqual({ drop: 'model-router: picking a model for this session…' })
+  await w.clock.advance(1)
+  expect(w.sent.commands).toContain('/model sonnet')
+})
+
+test('choosing in the model picker turns routing off', { options: OPTIONS }, async ($, on) => {
+  world(on, { choice: 'sonnet', p: 0.7 })
+  on('classic.PostModelSwitch', () => ({}) as never)
+
+  await $.classic.PostModelSwitch({ source: 'picker', from_model: 'claude-opus-5-5', to_model: 'claude-haiku-5-5', requested_model: 'haiku', context_tokens: 0 } as never)
+
+  expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
 })
 
 test('with no endpoint the prompt passes untouched', { options: { ...OPTIONS, endpoint: '' } }, async ($, on) => {

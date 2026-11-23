@@ -16,11 +16,21 @@ export type Route = {
   latencyMs?: number
 }
 
+/**
+ * Whether routing is on for this session, and why it was turned off: by
+ * `/model-router off`, or by choosing a model yourself.
+ */
+export type Toggle = {
+  isOn: boolean
+  reason: string | null
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'model-router': {
       phase: Phase
       route: Route | null
+      toggle: Toggle
     }
   }
 }

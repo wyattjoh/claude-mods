@@ -143,6 +143,7 @@ Picks the session's model from its first prompt. The prompt goes to a decision e
 - **Your saved default model doesn't change.** `/model` saves the model it switches to as your default, so the router puts `~/.claude/settings.json` back the way it was right after the switch. If anything else in that file changed in the meantime, it leaves the file alone and says so. Claude Code's own "saved as your default" line still appears; the router's notice after it is the accurate one.
 - If the endpoint times out, errors, or picks below the probability threshold, the session keeps its current model and the prompt is sent unchanged.
 - The footer's mode labels show the router's state in the same `[Auto]` shape as the Pi jev-router: `[Auto] armed`, `[Auto] routing…`, `[Auto] sonnet · p=0.71`, `[Auto] kept — <reason>`, `[Auto] skipped` (a resumed session) or `[Auto] off` (no endpoint). A dim transcript line records each decision, such as `[Auto] claude-sonnet-5-5 — p=0.71 · 142 ms · default model unchanged`, and `/model-router` repeats it.
+- Choosing a model yourself turns routing off for the session: a typed `/model <name>` or a pick in the model picker. The footer then reads `[Auto] off — manual /model` (or `— model picker`). `/model-router off` turns it off by hand, and `/model-router on` turns it back on; the router's own switches never turn it off.
 
 ### Install
 
