@@ -184,6 +184,8 @@ export const register: Register = (on, options) => {
       name: 'model-router',
       description: 'Model router: show its state, turn routing on or off for this session or globally, or reload its config file',
       argumentHint: USAGE,
+      // Runs at once, even while a turn streams, instead of queueing behind it.
+      immediate: true,
     })
     await loadConfig($, options)
     await watchConfig($, options)
@@ -207,37 +209,14 @@ export const register: Register = (on, options) => {
     return next({ ...e, props: { ...e.props, modes: [...e.props.modes, label] } })
   })
 
+  // The answer is printed as a transcript line and the command returns no
+  // text: a local command with no text and no context records nothing for
+  // the model, not even the line typed, so the model never reads it.
   on('command.run', { command: 'model-router' }, async ($, e) => {
-    const [scope = 'status', value, ...rest] = e.args.trim().toLowerCase().split(/\s+/).filter(Boolean)
-    const isValue = value === undefined || value === 'on' || value === 'off'
-    const isScoped = scope === 'session' || scope === 'global'
-    if (rest.length > 0 || !isValue || (!isScoped && value !== undefined) || (!isScoped && scope !== 'status' && scope !== 'reload')) {
-      return { text: `usage: /model-router ${USAGE}` }
-    }
-    if (scope === 'session' && value !== undefined) {
-      await update($, toggleAtom, () => (value === 'on' ? { isOn: true, reason: null, isExplicit: true } : { isOn: false, reason: 'turned off', isExplicit: true }))
-    }
-    if (scope === 'global' && value !== undefined) {
-      const written = await $.config.set({ key: 'model-router.enabled', value: value === 'on' })
-      if ('deny' in written && typeof written.deny === 'string') return { text: `couldn't save: ${written.deny}` }
-      // The session follows the new setting, so the change shows at once.
-      await update($, toggleAtom, () => ON)
-      return { text: `routing ${value} for new sessions and this one` }
-    }
-    if (scope === 'reload') {
-      const state = await loadConfig($, options)
-      if (state.error) return { text: `config error in ${state.path}: ${state.error}` }
-      const offered = Object.keys(state.config.models).join(', ') || 'none'
-      return { text: `reloaded ${state.path} · endpoint ${state.config.endpoint || '(none: routing off)'} · offers ${offered}` }
-    }
-    const model = await $.session.model()
-    const route = await read($, routeAtom)
-    const decision = route ? ` · ${decisionLine(route, model)}` : ''
-    const label = await currentLabel($, options)
-    // The label already says "global off" when that is why routing is off.
-    const global = label.endsWith('global off') ? '' : ` · global ${isEnabled(options) ? 'on' : 'off'}`
-    return { text: `${label}${global} · session model ${model}${decision}` }
+    $.ui.log(await answer($, options, e.args))
+    return {}
   })
+
 
   // Choosing a model yourself turns routing off for the session. The router's
   // own /model runs skip this hook, and its switches are source 'command'.
@@ -361,6 +340,38 @@ async function fileVersion($: Engine, path: string): Promise<string | undefined>
   } catch {
     return undefined
   }
+}
+
+async function answer($: Engine, options: PluginOptions, args: string): Promise<string> {
+  const [scope = 'status', value, ...rest] = args.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const isValue = value === undefined || value === 'on' || value === 'off'
+  const isScoped = scope === 'session' || scope === 'global'
+  if (rest.length > 0 || !isValue || (!isScoped && value !== undefined) || (!isScoped && scope !== 'status' && scope !== 'reload')) {
+    return `usage: /model-router ${USAGE}`
+  }
+  if (scope === 'session' && value !== undefined) {
+    await update($, toggleAtom, () => (value === 'on' ? { isOn: true, reason: null, isExplicit: true } : { isOn: false, reason: 'turned off', isExplicit: true }))
+  }
+  if (scope === 'global' && value !== undefined) {
+    const written = await $.config.set({ key: 'model-router.enabled', value: value === 'on' })
+    if ('deny' in written && typeof written.deny === 'string') return `couldn't save: ${written.deny}`
+    // The session follows the new setting, so the change shows at once.
+    await update($, toggleAtom, () => ON)
+    return `routing ${value} for new sessions and this one`
+  }
+  if (scope === 'reload') {
+    const state = await loadConfig($, options)
+    if (state.error) return `config error in ${state.path}: ${state.error}`
+    const offered = Object.keys(state.config.models).join(', ') || 'none'
+    return `reloaded ${state.path} · endpoint ${state.config.endpoint || '(none: routing off)'} · offers ${offered}`
+  }
+  const model = await $.session.model()
+  const route = await read($, routeAtom)
+  const decision = route ? ` · ${decisionLine(route, model)}` : ''
+  const label = await currentLabel($, options)
+  // The label already says "global off" when that is why routing is off.
+  const global = label.endsWith('global off') ? '' : ` · global ${isEnabled(options) ? 'on' : 'off'}`
+  return `${label}${global} · session model ${model}${decision}`
 }
 
 async function currentLabel($: Engine, options: PluginOptions): Promise<string> {

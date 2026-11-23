@@ -192,3 +192,5 @@ Each key under `models` is an alias `/model` accepts, and its value tells the en
 /model-router global on|off    # saved: new sessions, and this one
 /model-router reload           # re-read the config file
 ```
+
+The command runs at once, even mid-turn, and its answer is a transcript line for you alone: neither the command nor its output is sent to the model.

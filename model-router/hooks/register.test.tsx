@@ -123,7 +123,7 @@ function world(on: On, pick: { choice: string; p: number } | 'hang', config: Con
     [CONFIG_PATH]: typeof config === 'string' ? config : JSON.stringify(config),
   }
   const versions: Record<string, number> = {}
-  const sent = { prompts: [] as string[], commands: [] as string[], writes: [] as string[] }
+  const sent = { logs: [] as string[], prompts: [] as string[], commands: [] as string[], writes: [] as string[] }
   let model = 'claude-opus-5-5'
   let turns = 0
   let answered = false
@@ -134,6 +134,10 @@ function world(on: On, pick: { choice: string; p: number } | 'hang', config: Con
   on('session.turns', () => ({ value: turns }))
   on('session.messages', () => ({ value: answered ? [{ role: 'user', text: 'x', toolUses: [] }, { role: 'assistant', text: 'y', toolUses: [] }] : [] }) as never)
   on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }) as never)
+  on('ui.log', (_, e) => {
+    sent.logs.push(e.text)
+    return { value: undefined } as never
+  })
   on('fs.stat', (_, e) => {
     const text = files[e.path]
     if (text === undefined) throw new Error('ENOENT')
@@ -366,8 +370,8 @@ test('/model-router reload picks up an edit to the config file', { options: OPTI
 
   expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
   w.files[CONFIG_PATH] = JSON.stringify(CONFIG)
-  const reloaded = await $.command.run({ command: 'model-router', args: 'reload', ...person } as never)
-  expect((reloaded as { text: string }).text).toBe(`reloaded ${CONFIG_PATH} · endpoint ${CONFIG.endpoint} · offers haiku, sonnet, opus`)
+  await $.command.run({ command: 'model-router', args: 'reload', ...person } as never)
+  expect(w.sent.logs.at(-1)).toBe(`reloaded ${CONFIG_PATH} · endpoint ${CONFIG.endpoint} · offers haiku, sonnet, opus`)
 })
 
 test('global off keeps routing off; session on overrides it for this session', { options: { ...OPTIONS, enabled: false } }, async ($, on) => {
@@ -375,8 +379,8 @@ test('global off keeps routing off; session on overrides it for this session', {
   await start($)
   const person = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
 
-  const status = await $.command.run({ command: 'model-router', args: '', ...person } as never)
-  expect((status as { text: string }).text).toBe('[Auto] off — global off · session model claude-opus-5-5')
+  expect(await $.command.run({ command: 'model-router', args: '', ...person } as never)).toEqual({})
+  expect(w.sent.logs.at(-1)).toBe('[Auto] off — global off · session model claude-opus-5-5')
   expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
 
   await $.command.run({ command: 'model-router', args: 'session on', ...person } as never)
@@ -386,7 +390,7 @@ test('global off keeps routing off; session on overrides it for this session', {
 })
 
 test('global off saves the /config row and turns this session off too', { options: OPTIONS }, async ($, on) => {
-  world(on, { choice: 'sonnet', p: 0.7 })
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
   const written: [string, unknown][] = []
   on('config.set', (_, e) => {
     written.push([e.key, e.value])
@@ -396,37 +400,32 @@ test('global off saves the /config row and turns this session off too', { option
   const person = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
 
   await $.command.run({ command: 'model-router', args: 'session off', ...person } as never)
-  const result = await $.command.run({ command: 'model-router', args: 'global on', ...person } as never)
+  await $.command.run({ command: 'model-router', args: 'global on', ...person } as never)
 
   expect(written).toEqual([['model-router.enabled', true]])
-  expect((result as { text: string }).text).toBe('routing on for new sessions and this one')
+  expect(w.sent.logs.at(-1)).toBe('routing on for new sessions and this one')
   expect(await $.prompt.submit(typed('hi'))).toEqual({ drop: 'model-router: picking a model for this session…' })
 })
 
 test('unknown arguments print the usage', { options: OPTIONS }, async ($, on) => {
-  world(on, { choice: 'sonnet', p: 0.7 })
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
   await start($)
   const person = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
   for (const args of ['on', 'session maybe', 'global on now', 'reload on']) {
-    const result = await $.command.run({ command: 'model-router', args, ...person } as never)
-    expect((result as { text: string }).text).toBe('usage: /model-router session [on|off] | global [on|off] | reload | status')
+    await $.command.run({ command: 'model-router', args, ...person } as never)
+    expect(w.sent.logs.at(-1)).toBe('usage: /model-router session [on|off] | global [on|off] | reload | status')
   }
 })
 
 test('a saved edit to the config file is picked up without a reload', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 }, { ...CONFIG, endpoint: '' })
-  const logged: string[] = []
-  on('ui.log', (_, e) => {
-    logged.push(e.text)
-    return { value: undefined } as never
-  })
   await start($)
   expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
 
   w.save(CONFIG_PATH, JSON.stringify(CONFIG))
   await w.clock.advance(2000)
 
-  expect(logged).toContain(`reloaded ${CONFIG_PATH}`)
+  expect(w.sent.logs).toContain(`reloaded ${CONFIG_PATH}`)
   expect(await $.prompt.submit(typed('hello'))).toEqual({ drop: 'model-router: picking a model for this session…' })
 })
 
