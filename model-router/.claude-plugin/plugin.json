@@ -1,9 +1,79 @@
 {
   "name": "model-router",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Pick the session's model from its first prompt with a System One decision endpoint, without changing your saved default",
   "author": {
     "name": "Wyatt Johnson"
   },
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "effortHaiku": {
+      "type": "string",
+      "title": "Model router: Haiku effort",
+      "description": "Effort set when routing to Haiku; keep leaves it",
+      "options": [
+        "keep",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "high"
+    },
+    "effortSonnet": {
+      "type": "string",
+      "title": "Model router: Sonnet effort",
+      "description": "Effort set when routing to Sonnet; keep leaves it",
+      "options": [
+        "keep",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "high"
+    },
+    "effortOpus": {
+      "type": "string",
+      "title": "Model router: Opus effort",
+      "description": "Effort set when routing to Opus; keep leaves it",
+      "options": [
+        "keep",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "medium"
+    },
+    "effortFable": {
+      "type": "string",
+      "title": "Model router: Fable effort",
+      "description": "Effort set when routing to Fable; keep leaves it",
+      "options": [
+        "keep",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "high"
+    },
+    "minProbability": {
+      "type": "number",
+      "title": "Model router: minimum probability",
+      "description": "Below this, the current model stays (0 to 1)",
+      "default": 0.4
+    },
+    "timeoutMs": {
+      "type": "number",
+      "title": "Model router: timeout (ms)",
+      "description": "How long to wait for the endpoint",
+      "default": 2500
+    }
+  }
 }

@@ -1,21 +1,17 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { DEFAULT_CONFIG, choicesOf, decisionLine, decisionRequest, effortFor, isSameModel, modeLabel, onlySessionKeysDiffer, parseChoices, parseConfig, readPick, seedConfig, settingsRows, stepIn, steppedConfig } from './register'
+import { DEFAULT_CONFIG, decisionLine, decisionRequest, effortFor, isSameModel, modeLabel, onlySessionKeysDiffer, parseChoices, parseConfig, readPick, seedConfig } from './register'
 import type { Config } from '../types'
 
 const CONFIG: Config = {
   endpoint: 'https://decider.example/v1/systemone',
   question: 'Which model?',
-  minProbability: 0.4,
-  timeoutMs: 2500,
-  models: {
-    haiku: { when: 'quick questions', effort: 'high' },
-    sonnet: { when: 'everyday coding', effort: 'high' },
-    opus: { when: 'hard problems', effort: 'medium' },
-    fable: { when: '', effort: 'high' },
-  },
+  models: { haiku: 'quick questions', sonnet: 'everyday coding', opus: 'hard problems' },
 }
+
+/** The /config rows, at the manifest's defaults. */
+const OPTIONS = { effortHaiku: 'high', effortSonnet: 'high', effortOpus: 'medium', effortFable: 'high', minProbability: 0.4, timeoutMs: 2500 }
 
 const CONFIG_PATH = '/home/u/.config/claude-mods/model-router.json'
 
@@ -80,22 +76,20 @@ describe('helpers', () => {
   })
 
   test('reads the effort for an alias, with keep and unknown values leaving it alone', () => {
-    const config = { ...CONFIG, models: { opus: { when: 'x', effort: 'medium' }, haiku: { when: 'x', effort: 'keep' }, sonnet: { when: 'x', effort: 'turbo' } } }
-    expect(effortFor(config, 'opus')).toBe('medium')
-    expect(effortFor(config, 'haiku')).toBeUndefined()
-    expect(effortFor(config, 'sonnet')).toBeUndefined()
-    expect(effortFor(config, 'custom')).toBeUndefined()
+    const options = { effortOpus: 'medium', effortHaiku: 'keep', effortSonnet: 'turbo' }
+    expect(effortFor(options, 'opus')).toBe('medium')
+    expect(effortFor(options, 'haiku')).toBeUndefined()
+    expect(effortFor(options, 'sonnet')).toBeUndefined()
+    expect(effortFor(options, 'custom')).toBeUndefined()
     expect(modeLabel(true, ON, 'done', { pick: 'opus', effort: 'medium', reason: 'p=0.60' })).toBe('[Auto] opus · medium · p=0.60')
   })
 
-  test('the config file fills missing fields from the defaults and offers only models with a when', () => {
-    const { config, error } = parseConfig(JSON.stringify({ endpoint: ' https://x/v1/systemone ', timeoutMs: 'soon', models: { opus: { when: 'hard' }, fable: { effort: 'high' } } }))
+  test('the config file fills missing fields from the defaults and drops models without a description', () => {
+    const { config, error } = parseConfig(JSON.stringify({ endpoint: ' https://x/v1/systemone ', models: { opus: 'hard', fable: '', sonnet: { when: 'old shape' } } }))
     expect(error).toBeNull()
     expect(config.endpoint).toBe('https://x/v1/systemone')
-    expect(config.timeoutMs).toBe(2500)
     expect(config.question).toBe(DEFAULT_CONFIG.question)
-    expect(config.models).toEqual({ opus: { when: 'hard', effort: 'keep' }, fable: { when: '', effort: 'high' } })
-    expect(choicesOf(config)).toEqual({ opus: 'hard' })
+    expect(config.models).toEqual({ opus: 'hard', sonnet: 'old shape' })
   })
 
   test('a config file that does not parse is an error', () => {
@@ -103,19 +97,10 @@ describe('helpers', () => {
     expect(parseConfig('[1]').error).toBe('not a JSON object')
   })
 
-  test('a first config file keeps the old /config rows', () => {
-    const config = seedConfig({ endpoint: 'https://x', choices: 'haiku: quick; opus: hard', effortOpus: 'high', minProbability: 0.5 })
-    expect(config.endpoint).toBe('https://x')
-    expect(config.minProbability).toBe(0.5)
-    expect(config.models.opus).toEqual({ when: 'hard', effort: 'high' })
-    expect(config.models.sonnet).toEqual({ when: '', effort: 'high' })
-    expect(choicesOf(seedConfig({})).sonnet).toBe(DEFAULT_CONFIG.models.sonnet?.when)
-  })
-
-  test('stepping a setting changes only that field', () => {
-    expect(steppedConfig(CONFIG, 'effort:opus', 1)?.models.opus).toEqual({ when: 'hard problems', effort: 'high' })
-    expect(steppedConfig(CONFIG, 'timeoutMs', -1)?.timeoutMs).toBe(1000)
-    expect(steppedConfig(CONFIG, 'effort:ghost', 1)).toBeNull()
+  test('a first config file keeps the endpoint, choices and question from older /config rows', () => {
+    const config = seedConfig({ endpoint: 'https://x', choices: 'haiku: quick; opus: hard', instructions: 'Which?' })
+    expect(config).toEqual({ endpoint: 'https://x', question: 'Which?', models: { haiku: 'quick', opus: 'hard' } })
+    expect(seedConfig({})).toEqual(DEFAULT_CONFIG)
   })
 
   test('restores only when nothing but the model changed', () => {
@@ -141,6 +126,9 @@ function world(on: On, pick: { choice: string; p: number } | 'hang', config: Con
   let model = 'claude-opus-5-5'
   let turns = 0
   let answered = false
+  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
+  on('command.register', () => ({ value: { command: 'model-router' } }) as never)
+  on('session.end', (_, e) => ({ sessionId: (e as { sessionId: string }).sessionId }) as never)
   on('session.model', () => ({ value: model }))
   on('session.turns', () => ({ value: turns }))
   on('session.messages', () => ({ value: answered ? [{ role: 'user', text: 'x', toolUses: [] }, { role: 'assistant', text: 'y', toolUses: [] }] : [] }) as never)
@@ -181,10 +169,14 @@ function world(on: On, pick: { choice: string; p: number } | 'hang', config: Con
   return { clock, files, sent, model: () => model, draft: () => draft, setDraft: (t: string) => { draft = t }, setTurns: (n: number) => { turns = n }, setAnswered: (b: boolean) => { answered = b } }
 }
 
+/** Starts the session, which reads the config file. */
+const start = ($: { session: { start: (e: never) => Promise<unknown> } }) => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+
 const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer' } }) as never
 
-test('the first prompt switches the session model, keeps the saved default and is sent as typed', async ($, on) => {
+test('the first prompt switches the session model, keeps the saved default and is sent as typed', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 })
+  await start($)
 
   w.setDraft('add a test for parseDate')
   const held = await $.prompt.submit(typed('add a test for parseDate'))
@@ -198,8 +190,9 @@ test('the first prompt switches the session model, keeps the saved default and i
   expect(w.draft()).toBe('')
 })
 
-test('a new draft typed while routing is kept', async ($, on) => {
+test('a new draft typed while routing is kept', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 })
+  await start($)
 
   await $.prompt.submit(typed('first'))
   w.setDraft('something else')
@@ -208,8 +201,9 @@ test('a new draft typed while routing is kept', async ($, on) => {
   expect(w.draft()).toBe('something else')
 })
 
-test('a timeout keeps the current model and still sends the prompt', async ($, on) => {
+test('a timeout keeps the current model and still sends the prompt', { options: OPTIONS }, async ($, on) => {
   const w = world(on, 'hang')
+  await start($)
 
   await $.prompt.submit(typed('hello'))
   await w.clock.advance(3000)
@@ -218,8 +212,9 @@ test('a timeout keeps the current model and still sends the prompt', async ($, o
   expect(w.sent.prompts).toEqual(['hello'])
 })
 
-test('a pick of the model already running only sets its effort, keeping the saved default', async ($, on) => {
+test('a pick of the model already running only sets its effort, keeping the saved default', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'opus', p: 0.9 })
+  await start($)
 
   await $.prompt.submit(typed('plan a migration'))
   await w.clock.advance(1)
@@ -229,8 +224,9 @@ test('a pick of the model already running only sets its effort, keeping the save
   expect(w.sent.prompts).toEqual(['plan a migration'])
 })
 
-test('with effort set to keep, a pick of the running model changes nothing', async ($, on) => {
-  const w = world(on, { choice: 'opus', p: 0.9 }, { ...CONFIG, models: { ...CONFIG.models, opus: { when: 'hard problems', effort: 'keep' } } })
+test('with effort set to keep, a pick of the running model changes nothing', { options: { ...OPTIONS, effortOpus: 'keep' } }, async ($, on) => {
+  const w = world(on, { choice: 'opus', p: 0.9 })
+  await start($)
 
   await $.prompt.submit(typed('plan a migration'))
   await w.clock.advance(1)
@@ -239,8 +235,9 @@ test('with effort set to keep, a pick of the running model changes nothing', asy
   expect(w.sent.writes).toEqual([])
 })
 
-test('only the first prompt is routed', async ($, on) => {
+test('only the first prompt is routed', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 })
+  await start($)
 
   await $.prompt.submit(typed('first'))
   await w.clock.advance(1)
@@ -250,16 +247,14 @@ test('only the first prompt is routed', async ($, on) => {
   expect(w.sent.commands).toEqual(['/model sonnet', '/effort high'])
 })
 
-test('the footer shows armed, then the decision, beside other labels', async ($, on) => {
+test('the footer shows armed, then the decision, beside other labels', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 })
-  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
-  on('command.register', () => ({ value: { command: 'model-router' } }) as never)
   const mode = { plugin: 'model-router', component: 'SessionMode', surface: 'terminal', props: { modes: ['⏱ 4:12'] } } as never
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>{(e.props as { modes: string[] }).modes.join(' · ')}</Text>
   })
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await start($)
 
   const before = await $.ui.mount(mode)
   expect((await before.find({ type: 'Text' }))?.text).toBe('⏱ 4:12 · [Auto] armed')
@@ -273,13 +268,10 @@ test('the footer shows armed, then the decision, beside other labels', async ($,
   await after.unmount()
 })
 
-test('after /clear the first typed prompt is routed, even though turns() counts the /clear row', async ($, on) => {
+test('after /clear the first typed prompt is routed, even though turns() counts the /clear row', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 })
-  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
-  on('session.end', (_, e) => ({ sessionId: (e as { sessionId: string }).sessionId }) as never)
-  on('command.register', () => ({ value: { command: 'model-router' } }) as never)
 
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await start($)
   await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
   w.setTurns(1)
 
@@ -288,32 +280,29 @@ test('after /clear the first typed prompt is routed, even though turns() counts 
   expect(w.sent.commands).toEqual(['/model sonnet', '/effort high'])
 })
 
-test('a plugin reload after slash commands keeps the router armed', async ($, on) => {
+test('a plugin reload after slash commands keeps the router armed', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 })
-  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
-  on('command.register', () => ({ value: { command: 'model-router' } }) as never)
   w.setTurns(3)
 
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await start($)
 
   expect(await $.prompt.submit(typed('hi'))).toEqual({ drop: 'model-router: picking a model for this session…' })
 })
 
-test('a resumed session is skipped', async ($, on) => {
+test('a resumed session is skipped', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 })
-  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
-  on('command.register', () => ({ value: { command: 'model-router' } }) as never)
   w.setTurns(4)
   w.setAnswered(true)
 
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await start($)
 
   expect(await $.prompt.submit(typed('continue'))).toEqual({ text: 'continue' })
   expect(w.sent.commands).toEqual([])
 })
 
-test('typing /model yourself turns routing off; /model-router on turns it back on', async ($, on) => {
+test('typing /model yourself turns routing off; /model-router on turns it back on', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 })
+  await start($)
   const person = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
 
   await $.command.run({ command: 'model', args: 'opus', ...person } as never)
@@ -325,94 +314,53 @@ test('typing /model yourself turns routing off; /model-router on turns it back o
   expect(w.sent.commands).toContain('/model sonnet')
 })
 
-test('choosing in the model picker turns routing off', async ($, on) => {
+test('choosing in the model picker turns routing off', { options: OPTIONS }, async ($, on) => {
   world(on, { choice: 'sonnet', p: 0.7 })
   on('classic.PostModelSwitch', () => ({}) as never)
+  await start($)
 
   await $.classic.PostModelSwitch({ source: 'picker', from_model: 'claude-opus-5-5', to_model: 'claude-haiku-5-5', requested_model: 'haiku', context_tokens: 0 } as never)
 
   expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
 })
 
-test('steps wrap both ways and start from the ends for unknown values', () => {
-  expect(stepIn(['keep', 'low', 'high'], 'high', 1)).toBe('keep')
-  expect(stepIn(['keep', 'low', 'high'], 'keep', -1)).toBe('high')
-  expect(stepIn([1000, 2500, 5000], 2500, 1)).toBe(5000)
-  expect(stepIn([0.3, 0.4], 0.45, 1)).toBe(0.3)
-  expect(stepIn([0.3, 0.4], 0.45, -1)).toBe(0.4)
-})
-
-test('the settings rows read and color each value', () => {
-  const rows = settingsRows({ ...CONFIG, models: { ...CONFIG.models, haiku: { when: 'x', effort: 'keep' } } }, { isOn: false, reason: 'manual /model' })
-  expect(rows[0]).toEqual({ key: 'routing', label: 'Routing', value: 'off (manual /model)', color: 'error' })
-  expect(rows.find(r => r.key === 'effort:opus')).toEqual({ key: 'effort:opus', label: 'Effort for opus', value: 'medium', color: 'warning' })
-  expect(rows.find(r => r.key === 'effort:haiku')?.value).toBe('keep')
-  expect(rows.at(-1)?.value).toBe('2500 ms')
-})
-
-test('pressing a settings row steps its value in the config file', async ($, on) => {
-  const w = world(on, { choice: 'sonnet', p: 0.7 })
-  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
-  on('command.register', () => ({ value: { command: 'model-router' } }) as never)
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
-  const pane = {
-    plugin: 'model-router',
-    component: 'Pane',
-    requestId: 'model-router-settings',
-    surface: 'terminal',
-    props: { title: 'Model router', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30, contentRows: 30 } } as never,
-  } as const
-
-  const ui = await $.ui.mount(pane)
-  await ui.press({ key: 'effort:opus' })
-  await ui.press({ key: 'timeoutMs' })
-  await ui.press({ key: 'routing' })
-  await ui.unmount()
-
-  const saved = JSON.parse(w.files[CONFIG_PATH] ?? '{}') as Config
-  expect(saved.models.opus).toEqual({ when: 'hard problems', effort: 'high' })
-  expect(saved.timeoutMs).toBe(5000)
-  expect(saved.models.sonnet).toEqual(CONFIG.models.sonnet)
-})
-
-test('with no config file, one is written from the old /config rows', async ($, on) => {
+test('with no config file, one is written from the old /config rows', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 }, '')
   w.files['/home/u/.claude/settings.json'] = JSON.stringify({
     model: 'opus',
-    pluginConfigs: { 'model-router@claude-mods': { options: { endpoint: 'https://old/v1/systemone', effortOpus: 'max' } } },
+    pluginConfigs: { 'model-router@claude-mods': { options: { endpoint: 'https://old/v1/systemone', choices: 'opus: hard' } } },
   })
-  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
-  on('command.register', () => ({ value: { command: 'model-router' } }) as never)
 
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await start($)
 
   const saved = JSON.parse(w.files[CONFIG_PATH] ?? '{}') as Config
   expect(saved.endpoint).toBe('https://old/v1/systemone')
-  expect(saved.models.opus?.effort).toBe('max')
+  expect(saved.models).toEqual({ opus: 'hard' })
 })
 
-test('a broken config file turns routing off without overwriting it', async ($, on) => {
+test('a broken config file turns routing off without overwriting it', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 }, '{ "endpoint": ')
+  await start($)
 
   expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
   expect(w.files[CONFIG_PATH]).toBe('{ "endpoint": ')
   expect(w.sent.commands).toEqual([])
 })
 
-test('an edit to the config file applies to the next first prompt', async ($, on) => {
+test('/model-router reload picks up an edit to the config file', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 }, { ...CONFIG, endpoint: '' })
-  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
-  on('command.register', () => ({ value: { command: 'model-router' } }) as never)
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await start($)
+  const person = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
 
-  w.files[CONFIG_PATH] = JSON.stringify({ ...CONFIG, models: { ...CONFIG.models, sonnet: { when: 'everyday coding', effort: 'low' } } })
-  expect(await $.prompt.submit(typed('hi'))).toEqual({ drop: 'model-router: picking a model for this session…' })
-  await w.clock.advance(1)
-  expect(w.sent.commands).toEqual(['/model sonnet', '/effort low'])
+  expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
+  w.files[CONFIG_PATH] = JSON.stringify(CONFIG)
+  const reloaded = await $.command.run({ command: 'model-router', args: 'reload', ...person } as never)
+  expect((reloaded as { text: string }).text).toBe(`reloaded ${CONFIG_PATH} · endpoint ${CONFIG.endpoint} · offers haiku, sonnet, opus`)
 })
 
-test('with no endpoint the prompt passes untouched', async ($, on) => {
+test('with no endpoint the prompt passes untouched', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 }, { ...CONFIG, endpoint: '' })
+  await start($)
 
   expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
   expect(w.sent.commands).toEqual([])

@@ -3,113 +3,15 @@ import type { EngineInterface as Engine, PluginOptions, Register } from 'claude-
 import type { Config, ConfigState, Phase, Route, Toggle } from '../types'
 
 const phaseAtom = atom({ plugin: 'model-router', key: 'phase' } as const, 'armed')
-const focusAtom = atom({ plugin: 'model-router', key: 'focus' } as const, null)
 const routeAtom = atom({ plugin: 'model-router', key: 'route' } as const, null)
 const ON: Toggle = { isOn: true, reason: null }
 const toggleAtom = atom({ plugin: 'model-router', key: 'toggle' } as const, ON)
 const configAtom = atom({ plugin: 'model-router', key: 'config' } as const, null)
 
-const NAME = 'model-router'
-const SETTINGS = 'model-router-settings'
-const EFFORT_CYCLE = ['keep', 'low', 'medium', 'high', 'xhigh', 'max'] as const
-const PROBABILITY_CYCLE = [0.3, 0.4, 0.5, 0.6, 0.7] as const
-const TIMEOUT_CYCLE = [1000, 2500, 5000] as const
-
 /** Decision models read a bounded window of the state; the head carries the request. */
 const MAX_STATE_CHARS = 1500
 
 export type Choices = Record<string, string>
-
-/**
- * What the router uses when the config file leaves a field out, and what a
- * new config file starts as.
- */
-export const DEFAULT_CONFIG: Config = {
-  endpoint: '',
-  question: 'Which Claude model should handle this coding-assistant request? Pick the smallest model that will do it well.',
-  minProbability: 0.4,
-  timeoutMs: 2500,
-  models: {
-    haiku: { when: 'quick lookups, simple questions, small one-line edits', effort: 'high' },
-    sonnet: { when: 'everyday coding such as features, moderate multi-file changes, debugging and tests', effort: 'high' },
-    opus: { when: 'hard problems such as architecture, deep debugging, large refactors, research and planning', effort: 'medium' },
-    fable: { when: '', effort: 'high' },
-  },
-}
-
-/**
- * Reads a config file's text over the defaults: fields of the wrong type
- * fall back to the default, and `models` replaces the default models whole.
- * Text that isn't a JSON object is an error, never a silent default.
- */
-export function parseConfig(text: string): { config: Config; error: string | null } {
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch (error) {
-    return { config: DEFAULT_CONFIG, error: `not valid JSON: ${String(error).slice(0, 120)}` }
-  }
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { config: DEFAULT_CONFIG, error: 'not a JSON object' }
-  const r = raw as Record<string, unknown>
-  const number = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback)
-  const models = r.models !== null && typeof r.models === 'object' && !Array.isArray(r.models)
-    ? Object.fromEntries(
-        Object.entries(r.models as Record<string, unknown>)
-          .filter(([alias, entry]) => alias.trim() !== '' && entry !== null && typeof entry === 'object')
-          .map(([alias, entry]) => {
-            const e = entry as Record<string, unknown>
-            return [alias.trim(), { when: typeof e.when === 'string' ? e.when : '', effort: typeof e.effort === 'string' ? e.effort : 'keep' }]
-          }),
-      )
-    : DEFAULT_CONFIG.models
-  return {
-    config: {
-      endpoint: typeof r.endpoint === 'string' ? r.endpoint.trim() : DEFAULT_CONFIG.endpoint,
-      question: typeof r.question === 'string' && r.question.trim() !== '' ? r.question : DEFAULT_CONFIG.question,
-      minProbability: number(r.minProbability, DEFAULT_CONFIG.minProbability),
-      timeoutMs: number(r.timeoutMs, DEFAULT_CONFIG.timeoutMs),
-      models,
-    },
-    error: null,
-  }
-}
-
-/**
- * A first config file built from the plugin's old /config rows, so moving to
- * the file keeps an endpoint, descriptions and efforts already set.
- */
-export function seedConfig(options: PluginOptions): Config {
-  const choices = parseChoices(options.choices)
-  const aliases = [...new Set([...Object.keys(DEFAULT_CONFIG.models), ...Object.keys(choices)])]
-  const models = Object.fromEntries(
-    aliases.map(alias => {
-      const legacy = options[effortKey(alias)]
-      const fallback = DEFAULT_CONFIG.models[alias]
-      return [alias, {
-        when: choices[alias] ?? (typeof options.choices === 'string' ? '' : fallback?.when ?? ''),
-        effort: typeof legacy === 'string' ? legacy : fallback?.effort ?? 'keep',
-      }]
-    }),
-  )
-  return parseConfig(JSON.stringify({
-    endpoint: options.endpoint,
-    question: options.instructions,
-    minProbability: options.minProbability,
-    timeoutMs: options.timeoutMs,
-    models,
-  })).config
-}
-
-/**
- * The models the endpoint chooses between: those with a `when`.
- */
-export function choicesOf(config: Config): Choices {
-  return Object.fromEntries(
-    Object.entries(config.models)
-      .filter(([, entry]) => entry.when.trim() !== '')
-      .map(([alias, entry]) => [alias, entry.when.trim()]),
-  )
-}
 
 /**
  * Parses `alias: description; alias: description` into an object; entries
@@ -127,6 +29,68 @@ export function parseChoices(raw: unknown): Choices {
     })
     .filter(([alias, description]) => alias !== '' && description !== '')
   return Object.fromEntries(entries)
+}
+
+
+/**
+ * What a new config file starts as, and what fills a field the file leaves out.
+ */
+export const DEFAULT_CONFIG: Config = {
+  endpoint: '',
+  question: 'Which Claude model should handle this coding-assistant request? Pick the smallest model that will do it well.',
+  models: {
+    haiku: 'quick lookups, simple questions, small one-line edits',
+    sonnet: 'everyday coding such as features, moderate multi-file changes, debugging and tests',
+    opus: 'hard problems such as architecture, deep debugging, large refactors, research and planning',
+  },
+}
+
+/**
+ * Reads a config file's text over the defaults. `models` maps each alias to
+ * when to pick it and replaces the default models whole; an empty
+ * description drops the alias. Text that isn't a JSON object is an error,
+ * never a silent default.
+ */
+export function parseConfig(text: string): { config: Config; error: string | null } {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch (error) {
+    return { config: DEFAULT_CONFIG, error: `not valid JSON: ${String(error).slice(0, 120)}` }
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { config: DEFAULT_CONFIG, error: 'not a JSON object' }
+  const r = raw as Record<string, unknown>
+  const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+  // An entry may also be `{ "when": "…" }`, the shape an earlier version wrote.
+  const describe = (entry: unknown) => (typeof entry === 'string' ? entry : isObject(entry) && typeof entry.when === 'string' ? entry.when : '').trim()
+  const models = isObject(r.models)
+    ? Object.fromEntries(
+        Object.entries(r.models)
+          .map(([alias, entry]) => [alias.trim(), describe(entry)] as const)
+          .filter(([alias, when]) => alias !== '' && when !== ''),
+      )
+    : DEFAULT_CONFIG.models
+  return {
+    config: {
+      endpoint: typeof r.endpoint === 'string' ? r.endpoint.trim() : DEFAULT_CONFIG.endpoint,
+      question: typeof r.question === 'string' && r.question.trim() !== '' ? r.question : DEFAULT_CONFIG.question,
+      models,
+    },
+    error: null,
+  }
+}
+
+/**
+ * A first config file, keeping the endpoint, choices and question an earlier
+ * version kept in /config.
+ */
+export function seedConfig(options: PluginOptions): Config {
+  const choices = parseChoices(options.choices)
+  return parseConfig(JSON.stringify({
+    endpoint: options.endpoint,
+    question: options.instructions,
+    models: Object.keys(choices).length > 0 ? choices : DEFAULT_CONFIG.models,
+  })).config
 }
 
 /**
@@ -172,18 +136,18 @@ const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 type Level = (typeof LEVELS)[number]
 
 /**
- * The legacy /config field that held an alias's effort: `opus` → `effortOpus`.
+ * The /config field holding an alias's effort: `opus` → `effortOpus`.
  */
 export function effortKey(alias: string): string {
   return `effort${alias.charAt(0).toUpperCase()}${alias.slice(1).toLowerCase()}`
 }
 
 /**
- * The effort set for a routed alias, or undefined (`keep`, unknown) to leave
- * the session's effort as it is.
+ * The effort set for a routed alias, from its /config row, or undefined
+ * (`keep`, unknown, no row) to leave the session's effort as it is.
  */
-export function effortFor(config: Config, alias: string): Level | undefined {
-  const value = config.models[alias]?.effort
+export function effortFor(options: PluginOptions, alias: string): Level | undefined {
+  const value = options[effortKey(alias)]
   return typeof value === 'string' && (LEVELS as readonly string[]).includes(value) ? (value as Level) : undefined
 }
 
@@ -213,8 +177,8 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     await $.command.register({
       name: 'model-router',
-      description: 'Model router: show its state, or turn routing on or off for this session',
-      argumentHint: '[on | off | status] (no argument opens settings)',
+      description: 'Model router: show its state, turn routing on or off for this session, or reload its config file',
+      argumentHint: '[status | on | off | reload]',
     })
     await loadConfig($, options)
     if ((await read($, phaseAtom)) === 'armed' && (await hasConversation($))) await update($, phaseAtom, () => 'skipped')
@@ -238,67 +202,20 @@ export const register: Register = (on, options) => {
   })
 
   on('command.run', { command: 'model-router' }, async ($, e) => {
-    const arg = e.args.trim().toLowerCase()
-    if (arg === '') {
-      await loadConfig($, options)
-      await $.ui.open({ id: SETTINGS, title: 'Model router', focus: true, closeOnEscape: true, rows: 24 })
-      return {}
-    }
+    const arg = e.args.trim().toLowerCase() || 'status'
+    if (!['status', 'on', 'off', 'reload'].includes(arg)) return { text: 'usage: /model-router [status | on | off | reload]' }
     if (arg === 'on') await update($, toggleAtom, () => ON)
     if (arg === 'off') await update($, toggleAtom, () => ({ isOn: false, reason: 'turned off' }))
-    if (arg !== 'on' && arg !== 'off' && arg !== 'status') return { text: 'usage: /model-router [on | off | status]' }
+    if (arg === 'reload') {
+      const state = await loadConfig($, options)
+      if (state.error) return { text: `config error in ${state.path}: ${state.error}` }
+      const offered = Object.keys(state.config.models).join(', ') || 'none'
+      return { text: `reloaded ${state.path} · endpoint ${state.config.endpoint || '(none: routing off)'} · offers ${offered}` }
+    }
     const model = await $.session.model()
     const route = await read($, routeAtom)
     const decision = route ? ` · ${decisionLine(route, model)}` : ''
     return { text: `${await currentLabel($)} · session model ${model}${decision}` }
-  })
-
-  on('ui.render', { component: 'Pane', requestId: SETTINGS }, async ($, e) => {
-    const { Box, Button, Text } = $.ui.resolve(e)
-    const state = await read($, configAtom)
-    const config = state?.config ?? DEFAULT_CONFIG
-    const toggle = await read($, toggleAtom)
-    const route = await read($, routeAtom)
-    const focused = await read($, focusAtom)
-    const model = await $.session.model()
-    const offered = Object.keys(choicesOf(config))
-
-    return (
-      <Box flexDirection="column" gap={1}>
-        <Box flexDirection="column">
-          <Text bold>{await currentLabel($)}</Text>
-          <Text dimColor>{`session model ${model}`}</Text>
-          {route ? <Text dimColor>{decisionLine(route, model)}</Text> : null}
-        </Box>
-        <Box flexDirection="column">
-          {settingsRows(config, toggle).map((row, i) => (
-            <Button key={row.key} plain autoFocus={i === 0 ? true : undefined} onPress={() => stepSetting($, row.key, 1)}>
-              <Text color="suggestion">{row.key === focused ? '❯ ' : '  '}</Text>
-              <Text color={row.key === focused ? 'suggestion' : undefined}>{row.label.padEnd(22)}</Text>
-              <Text color={row.color}>{row.value}</Text>
-            </Button>
-          ))}
-          <Button key="reload" plain onPress={() => reloadConfig($, options)}>
-            <Text color="suggestion">{focused === 'reload' ? '❯ ' : '  '}</Text>
-            <Text color={focused === 'reload' ? 'suggestion' : undefined}>Reload config file</Text>
-          </Button>
-        </Box>
-        <Box flexDirection="column">
-          {state?.error ? <Text color="error">{`Config error: ${state.error}`}</Text> : null}
-          <Text dimColor>{`File      ${state?.path ?? '~/.config/claude-mods/model-router.json'}`}</Text>
-          <Text dimColor>{`Endpoint  ${config.endpoint || '(none: routing off)'}`}</Text>
-          <Text dimColor>{`Offered   ${offered.join(', ') || '(none)'}`}</Text>
-        </Box>
-        <Text dimColor>↑/↓ select · Enter changes · Esc closes</Text>
-      </Box>
-    )
-  })
-
-  // The ring's position, so the focused row can draw its ❯.
-  on('ui.focus', { requestId: SETTINGS }, async ($, e, next) => {
-    const result = await next(e)
-    if (!result?.deny) await update($, focusAtom, () => e.element ?? null)
-    return result
   })
 
   // Choosing a model yourself turns routing off for the session. The router's
@@ -322,9 +239,8 @@ export const register: Register = (on, options) => {
     if (e.origin.kind !== 'composer' || e.command || e.isMeta) return next(e)
     if (!(await read($, toggleAtom)).isOn) return next(e)
     if ((await read($, phaseAtom)) !== 'armed') return next(e)
-    // Re-read the file so an edit made since the session started applies.
-    const state = await loadConfig($, options)
-    if (state.error || !isConfigured(state.config)) return next(e)
+    const state = await read($, configAtom)
+    if (!state || state.error || !isConfigured(state.config)) return next(e)
     if (e.attachments?.length) {
       await update($, phaseAtom, () => 'skipped')
       return next(e)
@@ -333,7 +249,7 @@ export const register: Register = (on, options) => {
     // /model can't run inside a hook the turn waits on, so hold the prompt,
     // switch once the session is idle, then send the prompt as typed.
     const text = e.text
-    $.clock.after(0, () => routeThenSubmit($, state.config, text))
+    $.clock.after(0, () => routeThenSubmit($, options, state.config, text))
     return { drop: 'model-router: picking a model for this session…' }
   })
 }
@@ -359,29 +275,20 @@ async function configPath($: Engine): Promise<string> {
 
 /**
  * Reads the config file into the session's state. A missing file is written
- * from the old /config rows (or the defaults); a broken one is reported and
- * left alone.
+ * from the defaults (keeping what an earlier version kept in /config); a
+ * broken one is reported and left alone.
  */
 async function loadConfig($: Engine, options: PluginOptions): Promise<ConfigState> {
   const path = await configPath($)
   const text = await readText($, path)
   if (text === null || text.trim() === '') {
     const config = seedConfig({ ...(await legacyOptions($)), ...options })
-    return saveConfig($, path, config)
+    await $.fs.write(path, `${JSON.stringify(config, null, 2)}\n`)
+    const state = { config, error: null, path }
+    await update($, configAtom, () => state)
+    return state
   }
   const state = { ...parseConfig(text), path }
-  await update($, configAtom, () => state)
-  return state
-}
-
-async function reloadConfig($: Engine, options: PluginOptions) {
-  const state = await loadConfig($, options)
-  $.ui.toast(state.error ? `model-router: config error: ${state.error}` : 'model-router: config reloaded')
-}
-
-async function saveConfig($: Engine, path: string, config: Config): Promise<ConfigState> {
-  await $.fs.write(path, `${JSON.stringify(config, null, 2)}\n`)
-  const state = { config, error: null, path }
   await update($, configAtom, () => state)
   return state
 }
@@ -407,74 +314,24 @@ async function currentLabel($: Engine): Promise<string> {
   return modeLabel(isConfigured(state?.config ?? DEFAULT_CONFIG), await read($, toggleAtom), await read($, phaseAtom), await read($, routeAtom))
 }
 
-/**
- * The settings list's rows, values as the person reads them and colored by
- * kind: on/off, an effort level, a number.
- */
-export function settingsRows(config: Config, toggle: Toggle) {
-  const effortColor: Record<string, string> = { keep: 'subtle', low: 'inactive', medium: 'warning', high: 'success', xhigh: 'claude', max: 'error' }
-  return [
-    { key: 'routing', label: 'Routing', value: toggle.isOn ? 'on' : `off${toggle.reason ? ` (${toggle.reason})` : ''}`, color: toggle.isOn ? 'success' : 'error' },
-    ...Object.keys(config.models).map(alias => {
-      const effort = effortFor(config, alias) ?? 'keep'
-      return { key: `effort:${alias}`, label: `Effort for ${alias}`, value: effort, color: effortColor[effort] ?? 'subtle' }
-    }),
-    { key: 'minProbability', label: 'Minimum probability', value: String(config.minProbability), color: 'suggestion' },
-    { key: 'timeoutMs', label: 'Timeout', value: `${config.timeoutMs} ms`, color: 'suggestion' },
-  ]
-}
-
-/**
- * The value `step` places away from `current` in `cycle`, wrapping.
- */
-export function stepIn<T>(cycle: readonly T[], current: unknown, step: 1 | -1): T {
-  const at = cycle.indexOf(current as T)
-  const from = at === -1 ? (step === 1 ? -1 : 0) : at
-  return cycle[(from + step + cycle.length) % cycle.length] as T
-}
-
-/**
- * The config with the setting `key` names stepped, or null for a key that
- * isn't a config setting.
- */
-export function steppedConfig(config: Config, key: string, step: 1 | -1): Config | null {
-  if (key === 'minProbability') return { ...config, minProbability: stepIn(PROBABILITY_CYCLE, config.minProbability, step) }
-  if (key === 'timeoutMs') return { ...config, timeoutMs: stepIn(TIMEOUT_CYCLE, config.timeoutMs, step) }
-  if (!key.startsWith('effort:')) return null
-  const alias = key.slice('effort:'.length)
-  const entry = config.models[alias]
-  if (!entry) return null
-  return { ...config, models: { ...config.models, [alias]: { ...entry, effort: stepIn(EFFORT_CYCLE, entry.effort, step) } } }
-}
-
-async function stepSetting($: Engine, key: string, step: 1 | -1) {
-  if (key === 'routing') {
-    await update($, toggleAtom, current => (current.isOn ? { isOn: false, reason: 'turned off' } : ON))
-    return
-  }
-  const state = await read($, configAtom)
-  if (!state) return
-  if (state.error) {
-    $.ui.toast('model-router: fix the config file first; it does not parse')
-    return
-  }
-  const next = steppedConfig(state.config, key, step)
-  if (next) await saveConfig($, state.path, next)
-}
-
 async function turnOff($: Engine, reason: string) {
   await update($, toggleAtom, () => ({ isOn: false, reason }))
 }
 
 function isConfigured(config: Config): boolean {
-  return config.endpoint !== '' && Object.keys(choicesOf(config)).length > 0
+  return config.endpoint !== '' && Object.keys(config.models).length > 0
 }
 
-async function routeThenSubmit($: Engine, config: Config, text: string) {
+function numberOption(options: PluginOptions, key: 'minProbability' | 'timeoutMs', fallback: number): number {
+  const value = Number(options[key])
+  return Number.isFinite(value) && value >= 0 ? value : fallback
+}
+
+async function routeThenSubmit($: Engine, options: PluginOptions, config: Config, text: string) {
   const startedAt = await $.clock.now()
   try {
-    const decided = await decide($, config, text)
-    const effort = decided.pick === null ? undefined : effortFor(config, decided.pick)
+    const decided = await decide($, options, config, text)
+    const effort = decided.pick === null ? undefined : effortFor(options, decided.pick)
     const route = { ...decided, ...(effort ? { effort } : {}), latencyMs: (await $.clock.now()) - startedAt }
     if (route.pick !== null) {
       const model = isSameModel(route.pick, await $.session.model()) ? undefined : route.pick
@@ -503,8 +360,8 @@ async function clearHeldDraft($: Engine, text: string) {
   }
 }
 
-async function decide($: Engine, config: Config, text: string): Promise<Route> {
-  const choices = choicesOf(config)
+async function decide($: Engine, options: PluginOptions, config: Config, text: string): Promise<Route> {
+  const choices = config.models
   const request = $.http
     .fetch(config.endpoint, {
       method: 'POST',
@@ -512,9 +369,10 @@ async function decide($: Engine, config: Config, text: string): Promise<Route> {
       body: JSON.stringify(decisionRequest(text, choices, config.question)),
     })
     .then(response => response.ok
-      ? readPick(JSON.parse(response.text), choices, config.minProbability)
+      ? readPick(JSON.parse(response.text), choices, numberOption(options, 'minProbability', 0.4))
       : { pick: null, reason: `endpoint answered ${response.status}` })
-  const timeout = $.clock.sleep(config.timeoutMs).then((): Route => ({ pick: null, reason: `timed out after ${config.timeoutMs}ms` }))
+  const timeoutMs = numberOption(options, 'timeoutMs', 2500)
+  const timeout = $.clock.sleep(timeoutMs).then((): Route => ({ pick: null, reason: `timed out after ${timeoutMs}ms` }))
   return Promise.race([request, timeout])
 }
 

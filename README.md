@@ -140,7 +140,7 @@ Picks the session's model from its first prompt. The prompt goes to a decision e
 
 - Only the first prompt you type in a session is routed (again after `/clear`). Slash commands, prompts with images, and resumed sessions are left alone.
 - The prompt is held while the endpoint answers (about 100–300 ms), the model is switched, and the prompt is then sent as typed. A dim notice says the prompt is being routed.
-- The effort follows the pick: each model has its own effort, set in the config file or the `/model-router` window.
+- The effort follows the pick: each model has its own effort row in `/config`.
 - **Your saved default model doesn't change.** `/model` saves the model it switches to as your default, so the router puts `~/.claude/settings.json` back the way it was right after the switch. If anything else in that file changed in the meantime, it leaves the file alone and says so. Claude Code's own "saved as your default" line still appears; the router's notice after it is the accurate one.
 - If the endpoint times out, errors, or picks below the probability threshold, the session keeps its current model and the prompt is sent unchanged.
 - The footer's mode labels show the router's state in the same `[Auto]` shape as the Pi jev-router: `[Auto] armed`, `[Auto] routing…`, `[Auto] sonnet · p=0.71`, `[Auto] kept — <reason>`, `[Auto] skipped` (a resumed session) or `[Auto] off` (no endpoint). A dim transcript line records each decision, such as `[Auto] claude-sonnet-5-5 — p=0.71 · 142 ms · default model unchanged`, and `/model-router` repeats it.
@@ -154,33 +154,38 @@ Picks the session's model from its first prompt. The prompt goes to a decision e
 
 Routing is off until the config file has an endpoint.
 
-### Config
+### Settings in `/config`
 
-Settings live in `~/.config/claude-mods/model-router.json` (`$XDG_CONFIG_HOME` when set), not in `/config`. The first session writes it from the defaults, keeping anything set in the plugin's old `/config` rows. The file is read again on each session's first prompt, so an edit applies without a reload.
+Type `model router` in `/config` to filter to these rows. A change applies at once.
+
+| Row | Default | Effect |
+| --- | --- | --- |
+| Model router: Haiku / Sonnet / Opus / Fable effort | `high`, `high`, `medium`, `high` | The effort set with `/effort` when routing to that model (also when it's already the session's model); `keep` leaves it. Like the model, your saved default effort is put back afterwards |
+| Model router: minimum probability | `0.4` | The pick's minimum probability; below it the current model stays |
+| Model router: timeout (ms) | `2500` | How long to wait for the endpoint |
+
+### Config file
+
+The endpoint, the question and the models to choose between live in `~/.config/claude-mods/model-router.json` (`$XDG_CONFIG_HOME` when set). The first session writes it from the defaults. It's read when a session starts; after editing it, run `/model-router reload`.
 
 ```json
 {
   "endpoint": "https://…/v1/systemone",
   "question": "Which Claude model should handle this coding-assistant request? Pick the smallest model that will do it well.",
-  "minProbability": 0.4,
-  "timeoutMs": 2500,
   "models": {
-    "haiku": { "when": "quick lookups, simple questions, small one-line edits", "effort": "high" },
-    "sonnet": { "when": "everyday coding such as features, moderate multi-file changes, debugging and tests", "effort": "high" },
-    "opus": { "when": "hard problems such as architecture, deep debugging, large refactors, research and planning", "effort": "medium" },
-    "fable": { "when": "", "effort": "high" }
+    "haiku": "quick lookups, simple questions, small one-line edits",
+    "sonnet": "everyday coding such as features, moderate multi-file changes, debugging and tests",
+    "opus": "hard problems such as architecture, deep debugging, large refactors, research and planning"
   }
 }
 ```
 
-| Field | Effect |
-| --- | --- |
-| `endpoint` | URL of the System One endpoint; empty turns routing off |
-| `question` | The question asked about the prompt |
-| `minProbability` | The pick's minimum probability; below it the current model stays |
-| `timeoutMs` | How long to wait for the endpoint |
-| `models` | Each key is an alias `/model` accepts. `when` tells the endpoint when to pick it (empty: never offered); `effort` is set with `/effort` when routing there (`keep` leaves it). Like the model, your saved default effort is put back afterwards |
+Each key under `models` is an alias `/model` accepts, and its value tells the endpoint when to pick it. Add `"fable": "…"` to route to Fable. A file that doesn't parse turns routing off (`[Auto] off — config error`) and is never overwritten.
 
-A file that doesn't parse turns routing off (`[Auto] off — config error`) and is never overwritten.
+### Commands
 
-`/model-router` with no argument opens a settings window: ↑/↓ moves through routing, each model's effort, the threshold, the timeout and "Reload config file", and Enter changes the selected value, writing the file. It also shows the file's path, the endpoint and which models are offered. Esc closes it.
+```
+/model-router          # state and this session's decision (same as status)
+/model-router on       # turn routing back on for this session; off turns it off
+/model-router reload   # re-read the config file
+```
