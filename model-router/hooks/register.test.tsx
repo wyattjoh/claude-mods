@@ -89,8 +89,10 @@ function world(on: On, pick: { choice: string; p: number } | 'hang') {
   const sent = { prompts: [] as string[], commands: [] as string[], writes: [] as string[] }
   let model = 'claude-opus-5-5'
   let turns = 0
+  let answered = false
   on('session.model', () => ({ value: model }))
   on('session.turns', () => ({ value: turns }))
+  on('session.messages', () => ({ value: answered ? [{ role: 'user', text: 'x', toolUses: [] }, { role: 'assistant', text: 'y', toolUses: [] }] : [] }) as never)
   on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }) as never)
   on('fs.write', (_, e) => {
     files[e.path] = e.text
@@ -120,7 +122,7 @@ function world(on: On, pick: { choice: string; p: number } | 'hang') {
     sent.prompts.push(e.text)
     return { text: e.text }
   })
-  return { clock, files, sent, model: () => model, draft: () => draft, setDraft: (t: string) => { draft = t }, setTurns: (n: number) => { turns = n } }
+  return { clock, files, sent, model: () => model, draft: () => draft, setDraft: (t: string) => { draft = t }, setTurns: (n: number) => { turns = n }, setAnswered: (b: boolean) => { answered = b } }
 }
 
 const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer' } }) as never
@@ -217,11 +219,23 @@ test('after /clear the first typed prompt is routed, even though turns() counts 
   expect(w.sent.commands).toEqual(['/model sonnet'])
 })
 
+test('a plugin reload after slash commands keeps the router armed', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
+  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
+  on('command.register', () => ({ value: { command: 'model-router' } }) as never)
+  w.setTurns(3)
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+
+  expect(await $.prompt.submit(typed('hi'))).toEqual({ drop: 'model-router: picking a model for this session…' })
+})
+
 test('a resumed session is skipped', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 })
   on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
   on('command.register', () => ({ value: { command: 'model-router' } }) as never)
   w.setTurns(4)
+  w.setAnswered(true)
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
 

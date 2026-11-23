@@ -92,8 +92,12 @@ export function decisionLine(route: Route, model: string): string {
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
-    await $.command.register({ name: 'model-router', description: 'Model router: on, off, or status (the default)' })
-    if ((await read($, phaseAtom)) === 'armed' && (await $.session.turns()) > 0) await update($, phaseAtom, () => 'skipped')
+    await $.command.register({
+      name: 'model-router',
+      description: 'Model router: show its state, or turn routing on or off for this session',
+      argumentHint: '[on | off | status]',
+    })
+    if ((await read($, phaseAtom)) === 'armed' && (await hasConversation($))) await update($, phaseAtom, () => 'skipped')
     return result
   })
 
@@ -157,6 +161,16 @@ export const register: Register = (on, options) => {
     $.clock.after(0, () => routeThenSubmit($, options, text))
     return { drop: 'model-router: picking a model for this session…' }
   })
+}
+
+/**
+ * Whether the model has answered in this conversation: true for a resumed
+ * session, false for a fresh one even after slash commands (which
+ * `$.session.turns()` counts) or a plugin reload.
+ */
+async function hasConversation($: Engine): Promise<boolean> {
+  const messages = await $.session.messages({ last: 50 })
+  return !('deny' in messages) && messages.some(message => message.role === 'assistant')
 }
 
 async function turnOff($: Engine, reason: string) {
