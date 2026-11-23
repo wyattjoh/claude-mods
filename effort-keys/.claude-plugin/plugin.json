@@ -1,0 +1,37 @@
+{
+  "name": "effort-keys",
+  "version": "0.1.0",
+  "description": "Step Claude Code's own effort level up or down from a key, so the status line and CLAUDE_EFFORT follow",
+  "author": {
+    "name": "Wyatt Johnson"
+  },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "lowest": {
+      "type": "string",
+      "title": "Effort keys: lowest level",
+      "description": "The lowest level the keys step to",
+      "options": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "low"
+    },
+    "highest": {
+      "type": "string",
+      "title": "Effort keys: highest level",
+      "description": "The highest level the keys step to",
+      "options": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "xhigh"
+    }
+  }
+}

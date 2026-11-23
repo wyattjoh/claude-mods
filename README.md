@@ -104,3 +104,32 @@ Each mod is a folder with `.claude-plugin/plugin.json`, `hooks/hooks.json`, and 
 claude plugin validate <mod>
 claude plugin test <mod>
 ```
+
+## effort-keys
+
+Steps Claude Code's own effort level from a key. Each press runs `/effort <level>` as a plugin command, so the status line, the spinner and `CLAUDE_EFFORT` show the new level, and a half-typed prompt is left alone. Levels wrap: past the highest goes back to the lowest.
+
+### Install
+
+```
+/plugin install effort-keys --marketplace wyattjoh/claude-mods
+```
+
+Or run it from a checkout: `claude --plugin-dir ./effort-keys`.
+
+### Use
+
+Bind the keys in `~/.claude/keybindings.json`. The mod presses the `strip:jump9` (up) and `strip:jump8` (down) actions:
+
+```json
+{ "context": "Global", "bindings": { "ctrl+e": "strip:jump9", "ctrl+shift+e": "strip:jump8" } }
+```
+
+`/effort <level>` also saves the level as your default for new sessions, so a press does too.
+
+Settings (in `/config`):
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `lowest` | `low` | The lowest level the keys step to |
+| `highest` | `xhigh` | The highest level the keys step to |
