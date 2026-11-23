@@ -154,7 +154,7 @@ Picks the session's model from its first prompt. The prompt goes to a decision e
 
 Routing is off until you set an endpoint: run `/model-router` and type it into the Endpoint field, or `claude plugin install model-router@claude-mods --config endpoint=<url>`.
 
-`/model-router` with no argument opens a settings window: `r` toggles routing for the session, `1`–`4` cycle the effort per model, `p` and `t` cycle the threshold and timeout, and the Endpoint, Choices and Question fields save on Enter. Esc closes it. The same values are stored as the plugin's `/config` rows, which the mod hides from the `/config` list to keep it readable.
+`/model-router` with no argument opens a settings window: ↑/↓ moves through routing, the effort for each model, the threshold and the timeout, and Enter changes the selected value; further down, the Endpoint, Choices and Question fields save on Enter. Esc closes it. The same values are stored as the plugin's `/config` rows, which the mod hides from the `/config` list to keep it readable.
 
 Settings:
 

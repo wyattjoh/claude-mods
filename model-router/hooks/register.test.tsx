@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { decisionLine, effortFor, nextIn, decisionRequest, isSameModel, modeLabel, onlySessionKeysDiffer, parseChoices, readPick } from './register'
+import { decisionLine, effortFor, settingsRows, stepIn, decisionRequest, isSameModel, modeLabel, onlySessionKeysDiffer, parseChoices, readPick } from './register'
 
 const OPTIONS = {
   endpoint: 'https://decider.example/v1/systemone',
@@ -290,13 +290,23 @@ test('choosing in the model picker turns routing off', { options: OPTIONS }, asy
   expect(await $.prompt.submit(typed('hi'))).toEqual({ text: 'hi' })
 })
 
-test('cycles wrap and start over from unknown values', () => {
-  expect(nextIn(['keep', 'low', 'high'], 'high')).toBe('keep')
-  expect(nextIn([1000, 2500, 5000], 2500)).toBe(5000)
-  expect(nextIn([0.3, 0.4], 0.45)).toBe(0.3)
+test('steps wrap both ways and start from the ends for unknown values', () => {
+  expect(stepIn(['keep', 'low', 'high'], 'high', 1)).toBe('keep')
+  expect(stepIn(['keep', 'low', 'high'], 'keep', -1)).toBe('high')
+  expect(stepIn([1000, 2500, 5000], 2500, 1)).toBe(5000)
+  expect(stepIn([0.3, 0.4], 0.45, 1)).toBe(0.3)
+  expect(stepIn([0.3, 0.4], 0.45, -1)).toBe(0.4)
 })
 
-test('the settings window writes the /config rows it shows', { options: OPTIONS }, async ($, on) => {
+test('the settings rows read and color each value', () => {
+  const rows = settingsRows({ ...OPTIONS, effortOpus: 'medium', effortHaiku: 'keep' }, { isOn: false, reason: 'manual /model' })
+  expect(rows[0]).toEqual({ key: 'routing', label: 'Routing', value: 'off (manual /model)', color: 'error' })
+  expect(rows.find(r => r.key === 'effortOpus')).toEqual({ key: 'effortOpus', label: 'Effort for opus', value: 'medium', color: 'warning' })
+  expect(rows.find(r => r.key === 'effortHaiku')?.value).toBe('keep')
+  expect(rows.at(-1)?.value).toBe('2500 ms')
+})
+
+test('pressing a settings row steps its value and writes that /config row', { options: OPTIONS }, async ($, on) => {
   world(on, { choice: 'sonnet', p: 0.7 })
   const written: [string, unknown][] = []
   on('config.set', (_, e) => {
@@ -308,20 +318,18 @@ test('the settings window writes the /config rows it shows', { options: OPTIONS 
     component: 'Pane',
     requestId: 'model-router-settings',
     surface: 'terminal',
-    props: { title: 'Model router', isFocused: true, bodyColumns: 80, placement: 'inline', scroll: { offset: 0, bodyRows: 24, contentRows: 24 } },
-  } as never
+    props: { title: 'Model router', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30, contentRows: 30 } } as never,
+  } as const
 
   const ui = await $.ui.mount(pane)
-  expect((await ui.find({ type: 'Button', key: 'effort-opus' }))?.text).toBe('opus    medium')
-  await ui.press({ key: 'effort-opus' })
-  await ui.press({ key: 'timeout' })
-  await ui.input({ key: 'endpoint', text: ' https://other.example/v1/systemone ' })
+  await ui.press({ key: 'effortOpus' })
+  await ui.press({ key: 'timeoutMs' })
+  await ui.press({ key: 'routing' })
   await ui.unmount()
 
   expect(written).toEqual([
     ['model-router.effortOpus', 'high'],
     ['model-router.timeoutMs', 5000],
-    ['model-router.endpoint', 'https://other.example/v1/systemone'],
   ])
 })
 

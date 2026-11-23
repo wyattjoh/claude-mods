@@ -95,15 +95,6 @@ export function effortFor(options: PluginOptions, alias: string): Level | undefi
   return typeof value === 'string' && (LEVELS as readonly string[]).includes(value) ? (value as Level) : undefined
 }
 
-/**
- * The value after `current` in `cycle`, wrapping; the first when `current`
- * is not in it.
- */
-export function nextIn<T>(cycle: readonly T[], current: unknown): T {
-  const at = cycle.indexOf(current as T)
-  return cycle[(at + 1) % cycle.length] as T
-}
-
 export function modeLabel(isConfigured: boolean, toggle: Toggle, phase: Phase, route: Route | null): string {
   if (!isConfigured) return '[Auto] off'
   if (!toggle.isOn) return toggle.reason ? `[Auto] off — ${toggle.reason}` : '[Auto] off'
@@ -182,79 +173,55 @@ export const register: Register = (on, options) => {
     const route = await read($, routeAtom)
     const model = await $.session.model()
     const label = modeLabel(isConfigured(options), toggle, await read($, phaseAtom), route)
-    const probability = numberOption(options, 'minProbability', 0.4)
-    const timeoutMs = numberOption(options, 'timeoutMs', 2500)
-    const pad = (text: string) => text.padEnd(8)
 
     return (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="column">
-          <Text bold>{`${label} · session model ${model}`}</Text>
+          <Text bold>{label}</Text>
+          <Text dimColor>{`session model ${model}`}</Text>
           {route ? <Text dimColor>{decisionLine(route, model)}</Text> : null}
         </Box>
-        <Button
-          key="routing"
-          hotkey="r"
-          plain
-          autoFocus
-          label={`Routing: ${toggle.isOn ? 'on' : `off${toggle.reason ? ` (${toggle.reason})` : ''}`}`}
-          onPress={() => update($, toggleAtom, current => (current.isOn ? { isOn: false, reason: 'turned off' } : ON))}
-        />
         <Box flexDirection="column">
-          <Text dimColor>Effort when routed to (press to cycle keep, low … max)</Text>
-          {ROUTED_MODELS.map((alias, i) => (
-            <Button
-              key={`effort-${alias}`}
-              hotkey={String(i + 1)}
-              plain
-              label={`${pad(alias)}${effortFor(options, alias) ?? 'keep'}`}
-              onPress={() => setOption($, effortKey(alias), nextIn(EFFORT_CYCLE, options[effortKey(alias)] ?? 'keep'))}
-            />
+          {settingsRows(options, toggle).map((row, i) => (
+            <Button key={row.key} plain autoFocus={i === 0 ? true : undefined} onPress={() => stepSetting($, options, row.key, 1)}>
+              {row.label.padEnd(22)}
+              <Text color={row.color}>{row.value}</Text>
+            </Button>
           ))}
+          <Text dimColor>↑/↓ select · Enter changes · ↓ past the list to edit the fields</Text>
         </Box>
         <Box flexDirection="column">
-          <Button
-            key="probability"
-            hotkey="p"
-            plain
-            label={`Minimum probability: ${probability}`}
-            onPress={() => setOption($, 'minProbability', nextIn(PROBABILITY_CYCLE, probability))}
-          />
-          <Button
-            key="timeout"
-            hotkey="t"
-            plain
-            label={`Timeout: ${timeoutMs} ms`}
-            onPress={() => setOption($, 'timeoutMs', nextIn(TIMEOUT_CYCLE, timeoutMs))}
-          />
-        </Box>
-        <Box flexDirection="column">
+          <Text>Endpoint</Text>
           <Input
             key="endpoint"
-            label="Endpoint"
             placeholder="https://…/v1/systemone (empty turns routing off)"
             value={endpointOf(options)}
             submitLabel="save"
             onSubmit={value => setOption($, 'endpoint', value.trim())}
           />
+        </Box>
+        <Box flexDirection="column">
+          <Text>Choices</Text>
+          <Text dimColor>alias: when to use it, separated by ;</Text>
           <Input
             key="choices"
-            label="Choices"
-            rows={3}
-            value={typeof options.choices === 'string' ? options.choices : ''}
+            rows={4}
+            value={typeof options.choices === 'string' ? options.choices.split(/;\s*/).join(';\n') : ''}
             submitLabel="save"
-            onSubmit={value => setOption($, 'choices', value.trim())}
+            onSubmit={value => setOption($, 'choices', value.split('\n').map(line => line.trim()).filter(Boolean).join(' ').replace(/;\s*/g, '; ').trim())}
           />
+        </Box>
+        <Box flexDirection="column">
+          <Text>Question</Text>
           <Input
             key="instructions"
-            label="Question"
-            rows={2}
+            rows={3}
             value={typeof options.instructions === 'string' ? options.instructions : ''}
             submitLabel="save"
             onSubmit={value => setOption($, 'instructions', value.trim())}
           />
         </Box>
-        <Button key="done" hotkey="d" plain role="dismiss" label="Done (or Esc)" onPress={() => $.ui.close({ id: SETTINGS })} />
+        <Text dimColor>Esc to close</Text>
       </Box>
     )
   })
@@ -310,6 +277,42 @@ async function hasConversation($: Engine): Promise<boolean> {
 async function setOption($: Engine, field: string, value: string | number) {
   const written = await $.config.set({ key: `${NAME}.${field}`, value })
   if ('deny' in written && typeof written.deny === 'string') $.ui.toast(`model-router: ${written.deny}`)
+}
+
+/**
+ * The settings list's rows, values as the person reads them and colored by
+ * kind: on/off, an effort level, a number.
+ */
+export function settingsRows(options: PluginOptions, toggle: Toggle) {
+  const effortColor: Record<string, string> = { keep: 'subtle', low: 'inactive', medium: 'warning', high: 'success', xhigh: 'claude', max: 'error' }
+  return [
+    { key: 'routing', label: 'Routing', value: toggle.isOn ? 'on' : `off${toggle.reason ? ` (${toggle.reason})` : ''}`, color: toggle.isOn ? 'success' : 'error' },
+    ...ROUTED_MODELS.map(alias => {
+      const effort = effortFor(options, alias) ?? 'keep'
+      return { key: effortKey(alias), label: `Effort for ${alias}`, value: effort, color: effortColor[effort] ?? 'subtle' }
+    }),
+    { key: 'minProbability', label: 'Minimum probability', value: String(numberOption(options, 'minProbability', 0.4)), color: 'suggestion' },
+    { key: 'timeoutMs', label: 'Timeout', value: `${numberOption(options, 'timeoutMs', 2500)} ms`, color: 'suggestion' },
+  ]
+}
+
+/**
+ * The value `step` places away from `current` in `cycle`, wrapping.
+ */
+export function stepIn<T>(cycle: readonly T[], current: unknown, step: 1 | -1): T {
+  const at = cycle.indexOf(current as T)
+  const from = at === -1 ? (step === 1 ? -1 : 0) : at
+  return cycle[(from + step + cycle.length) % cycle.length] as T
+}
+
+async function stepSetting($: Engine, options: PluginOptions, key: string, step: 1 | -1) {
+  if (key === 'routing') {
+    await update($, toggleAtom, current => (current.isOn ? { isOn: false, reason: 'turned off' } : ON))
+    return
+  }
+  if (key === 'minProbability') return setOption($, key, stepIn(PROBABILITY_CYCLE, numberOption(options, key, 0.4), step))
+  if (key === 'timeoutMs') return setOption($, key, stepIn(TIMEOUT_CYCLE, numberOption(options, key, 2500), step))
+  if (key.startsWith('effort')) return setOption($, key, stepIn(EFFORT_CYCLE, options[key] ?? 'keep', step))
 }
 
 async function turnOff($: Engine, reason: string) {
