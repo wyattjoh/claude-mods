@@ -94,11 +94,14 @@ export const register: Register = (on, options) => {
     return result
   })
 
+  // A /clear starts a fresh conversation: route its first prompt again. A
+  // /resume continues an old one, so leave it alone.
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear') {
       await update($, phaseAtom, () => 'armed')
       await update($, routeAtom, () => null)
     }
+    if (e.reason === 'resume') await update($, phaseAtom, () => 'skipped')
     return next(e)
   })
 
@@ -115,10 +118,13 @@ export const register: Register = (on, options) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (e.origin.kind !== 'composer' || e.command || e.isMeta || e.attachments?.length) return next(e)
+    // Slash commands (a /clear included) leave the router armed; only a typed
+    // prompt is routed. The phase, not `$.session.turns()`, says whether the
+    // conversation has started: turns() counts slash-command rows too.
+    if (e.origin.kind !== 'composer' || e.command || e.isMeta) return next(e)
     if (!isConfigured(options)) return next(e)
     if ((await read($, phaseAtom)) !== 'armed') return next(e)
-    if ((await $.session.turns()) > 0) {
+    if (e.attachments?.length) {
       await update($, phaseAtom, () => 'skipped')
       return next(e)
     }
@@ -156,7 +162,20 @@ async function routeThenSubmit($: Engine, options: PluginOptions, text: string) 
     await update($, routeAtom, () => ({ pick: null, reason: `error: ${String(error).slice(0, 120)}` }))
   } finally {
     await update($, phaseAtom, () => 'done')
+    await clearHeldDraft($, text)
     await $.prompt.submit({ text, asUser: true })
+  }
+}
+
+/**
+ * A dropped prompt goes back into the input box; empty it before the resend,
+ * unless the person has started typing something else there.
+ */
+async function clearHeldDraft($: Engine, text: string) {
+  try {
+    if ((await $.prompt.read()).text.trim() === text.trim()) await $.prompt.fill({ text: '' })
+  } catch {
+    // No box to clear (headless or under a dialog).
   }
 }
 

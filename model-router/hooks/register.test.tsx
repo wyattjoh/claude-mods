@@ -19,6 +19,22 @@ describe('helpers', () => {
     expect(parseChoices(undefined)).toEqual({})
   })
 
+  test('parseChoices trims whitespace and splits on the first colon only', () => {
+    expect(parseChoices('  haiku :  quick  ;opus:hard : really  ')).toEqual({ haiku: 'quick', opus: 'hard : really' })
+  })
+
+  test('parseChoices skips entries with an empty description', () => {
+    expect(parseChoices('haiku:; sonnet: everyday')).toEqual({ sonnet: 'everyday' })
+  })
+
+  test('parseChoices returns an empty object for empty and non-string input', () => {
+    for (const raw of ['', ' ; ;', null, 42, ['a: b'], {}]) expect(parseChoices(raw)).toEqual({})
+  })
+
+  test('parseChoices keeps the last description for a repeated alias', () => {
+    expect(parseChoices('opus: first; opus: second')).toEqual({ opus: 'second' })
+  })
+
   test('builds a System One choice question over the head of the prompt', () => {
     const body = decisionRequest('x'.repeat(5000), { haiku: 'quick' }, 'Which?')
     expect(body.state.request.length).toBe(1500)
@@ -69,8 +85,9 @@ function world(on: On, pick: { choice: string; p: number } | 'hang') {
   const files: Record<string, string> = { '/home/u/.claude/settings.json': SETTINGS }
   const sent = { prompts: [] as string[], commands: [] as string[], writes: [] as string[] }
   let model = 'claude-opus-5-5'
+  let turns = 0
   on('session.model', () => ({ value: model }))
-  on('session.turns', () => ({ value: 0 }))
+  on('session.turns', () => ({ value: turns }))
   on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }) as never)
   on('fs.write', (_, e) => {
     files[e.path] = e.text
@@ -90,11 +107,17 @@ function world(on: On, pick: { choice: string; p: number } | 'hang') {
     }
     return {}
   })
+  let draft = ''
+  on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }) as never)
+  on('prompt.fill', (_, e) => {
+    draft = (e as { text: string }).text
+    return { isFilled: true } as never
+  })
   on('prompt.submit', (_, e) => {
     sent.prompts.push(e.text)
     return { text: e.text }
   })
-  return { clock, files, sent, model: () => model }
+  return { clock, files, sent, model: () => model, draft: () => draft, setDraft: (t: string) => { draft = t }, setTurns: (n: number) => { turns = n } }
 }
 
 const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer' } }) as never
@@ -102,6 +125,7 @@ const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer'
 test('the first prompt switches the session model, keeps the saved default and is sent as typed', { options: OPTIONS }, async ($, on) => {
   const w = world(on, { choice: 'sonnet', p: 0.7 })
 
+  w.setDraft('add a test for parseDate')
   const held = await $.prompt.submit(typed('add a test for parseDate'))
   expect(held).toEqual({ drop: 'model-router: picking a model for this session…' })
   await w.clock.advance(1)
@@ -110,6 +134,17 @@ test('the first prompt switches the session model, keeps the saved default and i
   expect(w.model()).toBe('claude-sonnet-5-5')
   expect(w.files['/home/u/.claude/settings.json']).toBe(SETTINGS)
   expect(w.sent.prompts).toEqual(['add a test for parseDate'])
+  expect(w.draft()).toBe('')
+})
+
+test('a new draft typed while routing is kept', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
+
+  await $.prompt.submit(typed('first'))
+  w.setDraft('something else')
+  await w.clock.advance(1)
+
+  expect(w.draft()).toBe('something else')
 })
 
 test('a timeout keeps the current model and still sends the prompt', { options: OPTIONS }, async ($, on) => {
@@ -162,6 +197,33 @@ test('the footer shows armed, then the decision, beside other labels', { options
   const after = await $.ui.mount(mode)
   expect((await after.find({ type: 'Text' }))?.text).toBe('⏱ 4:12 · [Auto] sonnet · p=0.70')
   await after.unmount()
+})
+
+test('after /clear the first typed prompt is routed, even though turns() counts the /clear row', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
+  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
+  on('session.end', (_, e) => ({ sessionId: (e as { sessionId: string }).sessionId }) as never)
+  on('command.register', () => ({ value: { command: 'model-router' } }) as never)
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
+  w.setTurns(1)
+
+  expect(await $.prompt.submit(typed('ping'))).toEqual({ drop: 'model-router: picking a model for this session…' })
+  await w.clock.advance(1)
+  expect(w.sent.commands).toEqual(['/model sonnet'])
+})
+
+test('a resumed session is skipped', { options: OPTIONS }, async ($, on) => {
+  const w = world(on, { choice: 'sonnet', p: 0.7 })
+  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
+  on('command.register', () => ({ value: { command: 'model-router' } }) as never)
+  w.setTurns(4)
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+
+  expect(await $.prompt.submit(typed('continue'))).toEqual({ text: 'continue' })
+  expect(w.sent.commands).toEqual([])
 })
 
 test('with no endpoint the prompt passes untouched', { options: { ...OPTIONS, endpoint: '' } }, async ($, on) => {
