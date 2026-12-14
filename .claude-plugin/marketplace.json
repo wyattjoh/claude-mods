@@ -11,11 +11,6 @@
       "description": "Invoke every /skill on a prompt's first line, user-only skills included, in one turn"
     },
     {
-      "name": "cache-timer",
-      "source": "./cache-timer",
-      "description": "Count down to when the session's prompt cache entry expires, on whichever surfaces you pick"
-    },
-    {
       "name": "effort-keys",
       "source": "./effort-keys",
       "description": "Step Claude Code's own effort level up or down from a key, so the status line and CLAUDE_EFFORT follow"
